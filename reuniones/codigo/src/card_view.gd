@@ -213,10 +213,10 @@ func _gui_input(e: InputEvent) -> void:
 			table.card_click(self, e.ctrl_pressed or e.shift_pressed, e.position)
 		accept_event()
 
-func _get_drag_data(_p: Vector2):
+func _get_drag_data(p: Vector2):
 	if table == null or not owner_pid == Game.pid:
 		return null
-	return table.start_drag(self)
+	return table.start_drag(self, p)
 
 func _can_drop_data(p: Vector2, d) -> bool:
 	return table != null and table.can_drop_card(self, d, p)

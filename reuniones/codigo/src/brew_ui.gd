@@ -15,6 +15,7 @@ var list_box: VBoxContainer
 var results: GridContainer
 var foot: Label
 var level_label: Label
+var gauge: LevelView
 var say: Label
 var big: CardView
 var ask_n := 0
@@ -340,6 +341,8 @@ func edit() -> void:
 	big.place(Vector2.ZERO, o.custom_minimum_size, 0, false)
 	foot = UI.label("", 24, UI.TEXT, UI.display)
 	m.add_child(foot)
+	gauge = LevelView.new(true)
+	m.add_child(gauge)
 	level_label = UI.label("", 15, UI.SOFT)
 	level_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	level_label.size_flags_vertical = SIZE_EXPAND_FILL
@@ -460,6 +463,7 @@ func refresh() -> void:
 	foot.text = "%d de 100" % n
 	foot.add_theme_color_override("font_color", UI.TEXT if n <= 100 else UI.DANGER)
 	var m := Level.measure(deck)
+	gauge.show_level(m)
 	level_label.text = Level.title(m.b) + "\n" + "\n".join(m.why.map(func(t): return tr(t))) + "\n" + Level.stats_line(m)
 	_marks()
 

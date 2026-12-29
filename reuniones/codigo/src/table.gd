@@ -534,18 +534,22 @@ func play(uids: Array) -> void:
 			Game.move([u], "bf", {"cast": true})
 	selection = []
 
-func start_drag(v: CardView):
+func start_drag(v: CardView, p := Vector2.ZERO):
 	var u := group(v)
 	var pv := Control.new()
 	var c := CardView.new()
 	pv.add_child(c)
 	c.hide_face = v.hide_face
 	c.setup(v.data, Game.pid, "drag")
-	var s := Vector2(110, 110 * CardView.RATIO)
-	c.place(-s / 2, s, 0, false)
+	# del tamaño que tendrá en la mesa y agarrada por donde se cogió, para que no salte
+	var s: Vector2 = boards[Game.pid].hand_size() if v.zone == "bf" and boards.has(Game.pid) else Vector2(110, 110 * CardView.RATIO)
+	var grab := Vector2.ZERO
+	if v.zone == "bf":
+		grab = (p - v.size / 2).rotated(v.rotation) / v.size.y
+	c.place(-s / 2 - grab * s.y, s, PI / 2 if v.zone == "bf" and v.data.get("t", false) else 0.0, false)
 	c.modulate.a = 0.9
 	v.set_drag_preview(pv)
-	return {"uids": u, "zone": Game.find(v.data.u)[0]}
+	return {"uids": u, "zone": Game.find(v.data.u)[0], "grab": grab, "from": v.data.u}
 
 func _type(uid: String) -> String:
 	var f := Game.find(uid)
@@ -1224,7 +1228,8 @@ func player_menu(p: String) -> void:
 				["Todos sus contadores", func(): Game.double_counters(Game.me.zones.bf.filter(Game.is_creature).map(func(c): return c.u))],
 				["Contadores de todo lo que tengo en mesa", func(): Game.double_counters(Game.me.zones.bf.map(func(c): return c.u))]]],
 			["Enderezar todo", Game.untap_all],
-			["Ordenar mi mesa sola", func(): Game.tidy()],
+			["Alinear lo colocado a mano", func(): Game.align()],
+			["Que mi mesa se coloque sola", func(): Game.tidy()],
 			["Taparme la mano" if Game.me.show else "Jugar con la mano a la vista", func():
 				Game.set_me({"show": not Game.me.show})
 				Game.say("juega con la mano a la vista." if Game.me.show else "vuelve a tapar su mano.")],
@@ -1326,7 +1331,7 @@ func help() -> void:
 	g.add_theme_constant_override("v_separation", 7)
 	v.add_child(g)
 	for r in [["Jugar una carta", "Doble clic en la mano, o arrástrala a tu tapete"], ["Girar o enderezar", "Clic en la carta"], ["Todo lo demás de una carta", "Clic derecho sobre ella"],
-		["Elegir varias", "Arrastra un recuadro sobre el tapete, o Ctrl + clic"], ["Colocar tus cartas donde quieras", "Arrástralas por tu tapete. Para ordenarlas solas: clic derecho en tu nombre"], ["Atacar, señalar, dar el control", "Arrastra tu carta sobre el tapete de un rival"],
+		["Elegir varias", "Arrastra un recuadro sobre el tapete, o Ctrl + clic"], ["Colocar tus cartas donde quieras", "Arrástralas por tu tapete: van a la cuadrícula. Con Alt, sin cuadrícula. Para que se coloquen solas: clic derecho en tu nombre"], ["Atacar, señalar, dar el control", "Arrastra tu carta sobre el tapete de un rival"],
 		["Anexar un aura o equipo", "Suéltalo encima de la criatura"], ["Robar", "D, o doble clic en la biblioteca"], ["Scry, surveil, milear, buscar, cascada", "Clic derecho en tu biblioteca"],
 		["Vidas", "Botones - y +, o clic en el número para escribirlo"], ["Veneno, daño de comandante, monarca", "Clic derecho en tu tapete"], ["Fijar una mesa en grande", "Doble clic en su tapete. V: la tuya o la del turno"],
 		["Siguiente fase", "Barra espaciadora"], ["Enderezar todo", "U"], ["Resaltar una carta para todos", "Clic con la rueda, o H con el ratón encima"], ["Fichas", "T"], ["Contador +1/+1", "Ratón encima y tecla + o -"], ["Mandar al cementerio", "Ratón encima y tecla Supr"], ["Ver la otra cara", "F"], ["Escribir en el chat", "Intro"], ["Quitar un aviso de trigger", "Clic en el ! de la carta"], ["Deshacer", "Ctrl + Z"]]:

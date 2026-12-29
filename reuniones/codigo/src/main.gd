@@ -30,7 +30,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -474,7 +474,7 @@ func solo_dialog() -> void:
 	for i in decks.size():
 		if decks[i].name == Game.profile.get("last", ""):
 			last = i
-	var od: OptionButton = opt.call("Tu mazo", decks.map(func(d): return "%s, bracket %d" % [d.name, Level.measure(d).b]), last)
+	var od: OptionButton = opt.call("Tu mazo", decks.map(func(d): return "%s, bracket %d, nivel %s" % [d.name, Level.measure(d).b, Level.num(Level.measure(d).lv)]), last)
 	var on: OptionButton = opt.call("Rivales", ["1", "2", "3"], int(pf.get("n", 3)) - 1)
 	var ob: OptionButton = opt.call("Bracket", range(1, 6).map(func(i): return "%d, %s" % [i, Level.NAMES[i]]), int(pf.get("b", Level.measure(decks[last]).b)) - 1)
 	var oq: OptionButton = opt.call("Sus mazos", ["Públicos de ese bracket, de Archidekt", "Los míos guardados"], int(pf.get("q", 0)))
@@ -498,12 +498,12 @@ func solo_dialog() -> void:
 		var names := ["Rufo", "Berta", "Tomasa", "Quique", "Nieves", "Lope", "Greta", "Ciro"]
 		names.shuffle()
 		var own: Array = decks.filter(func(d): return d.name != mine.name)
-		own.sort_custom(func(x, y): return absi(Level.measure(x).b - b) < absi(Level.measure(y).b - b))
+		own.sort_custom(func(x, y): return [absi(Level.measure(x).b - b), absf(Level.fine(x).lv - Level.fine(mine).lv)] < [absi(Level.measure(y).b - b), absf(Level.fine(y).lv - Level.fine(mine).lv)])
 		for i in n:
 			var d := {}
 			if oq.selected == 0:
 				say.call("Buscando mazos de bracket %d (%d de %d)..." % [b, i + 1, n])
-				d = await Cards.rival_deck(b, say, used)
+				d = await Cards.rival_deck(b, say, used, Level.fine(mine).lv)
 				if not is_instance_valid(go):
 					return
 			if d.is_empty():
@@ -698,7 +698,8 @@ func _deck_tile(d: Dictionary, pick: Callable, why: String, tall: int, over: Cal
 		Cards.image_ready.connect(up)
 		art.tree_exiting.connect(func(): if Cards.image_ready.is_connected(up): Cards.image_ready.disconnect(up))
 	b.add_child(art)
-	var line := "%s, bracket %d" % [" y ".join(names) if names.size() > 0 else "Sin comandante", Level.measure(d).b]
+	var lvl := Level.measure(d)
+	var line := "%s, bracket %d, nivel %s" % [" y ".join(names) if names.size() > 0 else "Sin comandante", lvl.b, Level.num(lvl.lv)]
 	if n != 100:
 		line += ", %d cartas" % n
 	if d.get("by", "") != "":
@@ -957,17 +958,20 @@ func _deck_review(v: VBoxContainer, d: Dictionary, done: Callable) -> void:
 		lo.add_item("Ponerlo en %d, %s" % [i, Level.NAMES[i]])
 	lo.select(int(d.get("bracket", 0)))
 	lh.add_child(lo)
+	var gauge := LevelView.new()
+	v.add_child(gauge)
 	v.add_child(lv)
 	var weigh := func():
 		var m := Level.measure(d)
 		lt.text = Level.title(m.b) + (" (puesto por ti; calculado %d)" % m.est if m.set else "")
+		gauge.show_level(m)
 		lv.text = "\n".join(m.why) + "\n" + Level.stats_line(m)
 	lo.item_selected.connect(func(i):
 		d["bracket"] = i
 		weigh.call())
 	v.add_child(UI.label("Pulsa una criatura legendaria para marcarla o quitarla como comandante.", 17, UI.SOFT))
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(980, 340)
+	sc.custom_minimum_size = Vector2(980, 300)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(sc)
 	var g := GridContainer.new()

@@ -832,11 +832,12 @@ func _enlarged(id: String, im: Image) -> void:
 const RIVALS := "user://rivales/"
 
 ## Un mazo público de ese bracket, de Archidekt, guardado para la próxima vez.
-func rival_deck(b: int, say: Callable, skip: Array) -> Dictionary:
+## near: nivel al que interesa que se parezca, de 1 a 10. 0: cualquiera.
+func rival_deck(b: int, say: Callable, skip: Array, near := 0.0) -> Dictionary:
 	DirAccess.make_dir_recursive_absolute(RIVALS + str(b))
 	var have: Array = Array(DirAccess.get_files_at(RIVALS + str(b))).filter(func(f): return f.ends_with(".json") and not skip.has(f))
 	if have.size() >= 8 or (have.size() > 3 and randf() < 0.5):
-		return _rival(b, have.pick_random())
+		return _nearest(b, have, near)
 	var r := await _web("https://archidekt.com/api/decks/v3/?deckFormat=3&edhBracket=%d&orderBy=-viewCount&page=%d" % [4 if b == 5 and randf() < 0.3 else b, randi_range(1, 4)])
 	var j = r.get("json")
 	if j is Dictionary and j.get("results") is Array:
@@ -860,7 +861,19 @@ func rival_deck(b: int, say: Callable, skip: Array) -> Dictionary:
 			FileAccess.open(RIVALS + str(b) + "/" + f, FileAccess.WRITE).store_string(JSON.stringify(d))
 			d["file"] = f
 			return d
-	return _rival(b, have.pick_random()) if have.size() > 0 else {}
+	return _nearest(b, have, near) if have.size() > 0 else {}
+
+## De unos cuantos al azar, el de nivel más parecido.
+func _nearest(b: int, have: Array, near: float) -> Dictionary:
+	if near <= 0:
+		return _rival(b, have.pick_random())
+	have.shuffle()
+	var best := {}
+	for f in have.slice(0, 5):
+		var d := _rival(b, f)
+		if not d.is_empty() and (best.is_empty() or absf(Level.fine(d).lv - near) < absf(Level.fine(best).lv - near)):
+			best = d
+	return best
 
 func _rival(b: int, f: String) -> Dictionary:
 	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(RIVALS + str(b) + "/" + f))

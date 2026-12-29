@@ -169,11 +169,11 @@ func _layout(s: Dictionary) -> void:
 			seq.append([c, pid, Vector2(x + vw / 2.0, cy) - Vector2(cw, h) / 2, Vector2(cw, h), 0 if goes else run])
 			x += steps[k] * k_sc
 	# las que su dueño ha colocado a mano, donde las dejó
+	_fit(free)
 	for c in free:
-		var h := rows_rect.size.y * 0.30
-		var cw := h / CardView.RATIO
-		var pos := rows_rect.position + Vector2(clampf(float(c.px), 0, 1) * rows_rect.size.x, clampf(float(c.py), 0, 1) * rows_rect.size.y)
-		pos = pos.clamp(rows_rect.position + Vector2(cw, h) / 2, rows_rect.end - Vector2(cw, h) / 2)
+		var h := hand_size().y
+		var cw := hand_size().x
+		var pos := spot(Vector2(float(c.px), float(c.py)))
 		var a: Array = att.get(c.u, [])
 		for q in range(a.size() - 1, -1, -1):
 			var ap := pos + Vector2((q + 1) * cw * 0.36, -h * 0.06)
@@ -201,6 +201,79 @@ func _layout(s: Dictionary) -> void:
 		if not used.has(u):
 			cards[u].queue_free()
 			cards.erase(u)
+
+var span := Vector2(0, 1)
+
+## Tamaño de una carta colocada a mano.
+func hand_size() -> Vector2:
+	var h := rows_rect.size.y * 0.305
+	return Vector2(h / CardView.RATIO, h)
+
+## En las mesas estrechas lo ocupado se estira a todo el ancho, para que no se amontone.
+func _fit(l: Array) -> void:
+	span = Vector2(0, 1)
+	if l.is_empty() or rows_rect.size.x > rows_rect.size.y * 2.2 or get_viewport().gui_is_dragging() and mine():
+		return
+	var lo := 1.0
+	var hi := 0.0
+	for c in l:
+		lo = minf(lo, float(c.px))
+		hi = maxf(hi, float(c.px))
+	var m := (lo + hi) / 2.0
+	var half := maxf(0.2, (hi - lo) / 2.0)
+	span = Vector2(m - half, m + half)
+
+func _room() -> Rect2:
+	# medio hueco a cada lado para que quepa girada
+	return rows_rect.grow_individual(-hand_size().y / 2, -hand_size().y / 2, -hand_size().y / 2, -hand_size().y / 2)
+
+func spot(p: Vector2) -> Vector2:
+	var r := _room()
+	return r.position + Vector2(clampf((p.x - span.x) / (span.y - span.x), 0, 1), clampf(p.y, 0, 1)) * r.size
+
+func unspot(q: Vector2) -> Vector2:
+	var r := _room()
+	var u := (q - r.position) / r.size
+	return Vector2(clampf(span.x + clampf(u.x, 0, 1) * (span.y - span.x), 0, 1), clampf(u.y, 0, 1))
+
+## Mientras se arrastra: los huecos y dónde va a caer.
+var _ghost := false
+func _process(_d: float) -> void:
+	if not mine():
+		return
+	var on := get_viewport().gui_is_dragging() and _aim().size() > 0
+	if on or _ghost:
+		top_frame.queue_redraw()
+	_ghost = on
+
+func _aim() -> Dictionary:
+	var d = get_viewport().gui_get_drag_data()
+	if not d is Dictionary or not d.has("uids") or d.get("zone", "") != "bf" and not Game.by_hand():
+		return {}
+	var m := get_local_mouse_position()
+	if not Rect2(Vector2(info_w, 0), Vector2(size.x - info_w, size.y)).has_point(m):
+		return {}
+	if d.get("zone", "") != "bf":
+		var f := Game.find(d.uids[0])
+		if f.is_empty() or not str(Cards.db.get(f[2].s, {}).get("type", "")).contains("Land") and Cards.is_type(f[2].s, "Instant") or Cards.is_type(f[2].s, "Sorcery"):
+			return {}
+	var at := unspot(m - d.get("grab", Vector2.ZERO) * hand_size().y)
+	if Input.is_key_pressed(KEY_ALT):
+		return {"at": at, "snap": false}
+	var c: Vector2i = Game.free_cell(Vector2(at.x * Game.COLS, at.y * Game.ROWS), d.uids)
+	return {"at": Vector2(c.x / float(Game.COLS), c.y / float(Game.ROWS)), "snap": true}
+
+func _paint_aim() -> void:
+	var a := _aim()
+	if a.is_empty():
+		return
+	var s := hand_size()
+	if a.snap:
+		for r in Game.ROWS + 1:
+			for k in range(0, Game.COLS + 1, 2):
+				top_frame.draw_circle(spot(Vector2(k / float(Game.COLS), r / float(Game.ROWS))), 2.5, Color(UI.LIGHT, 0.4), true, -1, true)
+	var b := UI.box(Color(UI.LIGHT, 0.2), 4, 0, 2, UI.LIGHT)
+	top_frame.draw_style_box(b, Rect2(spot(a.at) - s / 2, s))
 
 func _nested(c: Dictionary, att: Dictionary, pos: Vector2, sz: Vector2, seq: Array) -> void:
 	var i := 1
@@ -258,6 +331,8 @@ func _paint() -> void:
 		frame.draw_string(UI.body, Vector2(info_w, size.y / 2), Lang.x("Arrastra aquí una carta de la mano para jugarla" if low else "Tu mesa"), HORIZONTAL_ALIGNMENT_CENTER, size.x - info_w, 20, UI.SOFT)
 
 func _paint_top() -> void:
+	if _ghost:
+		_paint_aim()
 	if band_from != Vector2.INF:
 		var r := Rect2(band_from, band_to - band_from).abs()
 		top_frame.draw_rect(r, Color(UI.LIGHT, 0.15))
@@ -320,8 +395,11 @@ func drop_at(p: Vector2, d: Dictionary) -> void:
 		table.drop_on_player(pid, d)
 		return
 	if d.zone == "bf":
-		Game.put_at(d.uids, (p - rows_rect.position) / rows_rect.size)
+		var free := Input.is_key_pressed(KEY_ALT)
+		Game.put_at(d.uids, unspot(p - d.get("grab", Vector2.ZERO) * hand_size().y), not free, d.get("from", ""))
 		return
+	var by := Game.by_hand()
+	var to := unspot(p - d.get("grab", Vector2.ZERO) * hand_size().y)
 	var row := row_at(p.y)
 	if d.zone != "bf":
 		# al jugarla va a su fila natural, salvo que se suelte aposta en otra
@@ -331,3 +409,5 @@ func drop_at(p: Vector2, d: Dictionary) -> void:
 		elif row == 2 and not f.is_empty():
 			row = Game.default_row(f[2])
 	Game.move(d.uids, "bf", {"row": row, "index": index_at(p.x, row, d.uids)})
+	if by:
+		Game.put_at(d.uids, to, not Input.is_key_pressed(KEY_ALT), "", true)

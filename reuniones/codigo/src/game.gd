@@ -328,6 +328,9 @@ func _flush() -> void:
 	_tx({"k": "st", "q": seq, "s": public_state(), "tb": table, "en": ev_n, "sid": sid})
 
 func _commit() -> void:
+	# si ya se coloca a mano, lo que entra busca sitio sin mover lo demás
+	if by_hand():
+		_pin()
 	seq = maxi(seq + 1, int(Time.get_unix_time_from_system() * 1000))
 	_send = true
 	_save = true
@@ -962,20 +965,94 @@ func move(uids: Array, zone: String, o := {}) -> void:
 			sig({"e": k, "cards": ev[k], "lib": milled})
 
 ## Coloca cartas a mano en tu mesa: at va de 0 a 1 en cada eje.
-func put_at(uids: Array, at: Vector2) -> void:
-	mark()
-	var i := 0
+## Cuadrícula para colocar a mano: tres filas y medias columnas. Entre carta y
+## carta van dos medias, que es lo que ocupa una girada.
+const COLS := 18
+const ROWS := 2
+
+func by_hand() -> bool:
+	return me.zones.bf.any(func(c): return c.has("px") and not c.has("a"))
+
+func _cell(c: Dictionary) -> Vector2i:
+	return Vector2i(roundi(float(c.px) * COLS), roundi(float(c.py) * ROWS))
+
+## El hueco más cercano a "at" (en casillas) donde no se pisa con las demás.
+func free_cell(at: Vector2, skip: Array, taken := []) -> Vector2i:
+	var busy: Array = taken.duplicate()
+	for c in me.zones.bf:
+		if c.has("px") and not c.has("a") and not skip.has(c.u):
+			busy.append(_cell(c))
+	var best := Vector2i.ZERO
+	var low := INF
+	for r in ROWS + 1:
+		for k in COLS + 1:
+			var d := absf(k - at.x) + absf(r - at.y) * 7.0
+			for b in busy:
+				if b.y == r:
+					d += [60.0, 25.0][absi(b.x - k)] if absi(b.x - k) < 2 else 0.0
+			if d < low - 0.001:
+				low = d
+				best = Vector2i(k, r)
+	return best
+
+func _seat(c: Dictionary, q: Vector2i) -> void:
+	c["px"] = q.x / float(COLS)
+	c["py"] = q.y / float(ROWS)
+
+## Las que aún van solas pasan a la cuadrícula, para que no bailen al mover una.
+func _pin() -> void:
+	for r in 3:
+		var l: Array = me.zones.bf.filter(func(c): return not c.has("px") and not c.has("a") and clampi(int(c.get("r", 0)), 0, 2) == r)
+		var busy: bool = me.zones.bf.any(func(c): return c.has("px") and not c.has("a") and _cell(c).y == r)
+		var gap := minf(2.0, COLS / maxf(1.0, l.size() - 1))
+		for i in l.size():
+			if busy:
+				_seat(l[i], free_cell(Vector2(COLS / 2.0 + 0.1, r), [l[i].u]))
+			else:
+				l[i]["px"] = clampf((COLS / 2.0 + roundf((i - (l.size() - 1) / 2.0) * gap)) / COLS, 0, 1)
+				l[i]["py"] = r / float(ROWS)
+
+## at: de 0 a 1 en el tapete. snap: a la cuadrícula. from: la que se agarró, para que un grupo conserve su forma.
+func put_at(uids: Array, at: Vector2, snap := true, from := "", quiet := false) -> void:
+	if not quiet:
+		mark()
+	_pin()
+	var base := Vector2.INF
+	if from != "" and not find(from).is_empty() and find(from)[2].has("px"):
+		base = Vector2(find(from)[2].px, find(from)[2].py)
+	var n := 0
+	var done: Array = []
 	for u in uids:
 		var f := find(u)
 		if f.is_empty() or f[0] != "bf":
 			continue
 		var c: Dictionary = f[2]
+		var to := at + Vector2(n * 2.0 / COLS, 0)
+		if base != Vector2.INF and c.has("px"):
+			to = at + Vector2(c.px, c.py) - base
 		me.zones.bf.remove_at(f[1])
 		c.erase("a")
-		c["px"] = snappedf(clampf(at.x + i * 0.035, 0, 1), 0.001)
-		c["py"] = snappedf(clampf(at.y + i * 0.02, 0, 1), 0.001)
+		if snap:
+			_seat(c, free_cell(Vector2(to.x * COLS, to.y * ROWS), uids, done))
+			done.append(_cell(c))
+		else:
+			c["px"] = snappedf(clampf(to.x, 0, 1), 0.001)
+			c["py"] = snappedf(clampf(to.y, 0, 1), 0.001)
 		me.zones.bf.append(c)
-		i += 1
+		n += 1
+	_commit()
+
+## Endereza lo que haya colocado a mano, dejando cada carta cerca de donde está.
+func align() -> void:
+	mark()
+	_pin()
+	var l: Array = me.zones.bf.filter(func(c): return c.has("px") and not c.has("a"))
+	l.sort_custom(func(a, b): return a.px < b.px)
+	var done: Array = []
+	var all: Array = l.map(func(c): return c.u)
+	for c in l:
+		_seat(c, free_cell(Vector2(c.px * COLS, c.py * ROWS), all, done))
+		done.append(_cell(c))
 	_commit()
 
 func tidy(uids := []) -> void:

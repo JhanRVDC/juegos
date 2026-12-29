@@ -13,6 +13,7 @@ static func data() -> Dictionary:
 			for n in j[k]:
 				_d[k][n] = true
 		_d["combos"] = j.combos
+		_d["m"] = j.modelo
 	return _d
 
 static func title(b: int) -> String:
@@ -95,8 +96,156 @@ static func measure(deck: Dictionary) -> Dictionary:
 	var est := b
 	if int(deck.get("bracket", 0)) > 0:
 		b = int(deck.bracket)
-	return {"b": b, "est": est, "why": why, "stats": n, "set": int(deck.get("bracket", 0)) > 0}
+	var out := {"b": b, "est": est, "why": why, "stats": n, "set": int(deck.get("bracket", 0)) > 0}
+	out.merge(fine(deck))
+	return out
 
 static func stats_line(m: Dictionary) -> String:
 	var s: Dictionary = m.stats
 	return "Curva media %s. %d tierras, %d criaturas, %d de maná, %d que roban, %d que quitan o anulan, %d tutores." % [("%.1f" % s.curva).replace(".", ","), s.tierras, s.criaturas, s.mana, s.robo, s.quitar, s.tutores]
+
+# ---------------------------------------------------------------- nivel fino
+# De 1 a 10, ajustado con 388 mazos públicos de Archidekt repartidos por bracket.
+# Dos medidas mezcladas: lo que separa unos brackets de otros y lo bien montado que está.
+
+const AXES := [["velocidad", "Velocidad"], ["constancia", "Constancia"], ["interaccion", "Interacción"], ["remate", "Remate"]]
+static var _seen := {}
+
+static func _by(v: float, t: Array) -> float:
+	return t[mini(int(v), t.size() - 1)]
+
+static func _hit(o: String, p: String) -> bool:
+	return Combat.rx(p).search(o) != null
+
+const LANDS := "search your library for[^.\\n]*(land|forest|plains|island|swamp|mountain)"
+
+## Lo que cuenta una carta por su texto. Se guarda, que es siempre lo mismo.
+static func _card(k: Dictionary) -> Dictionary:
+	if _seen.has(k.id):
+		return _seen[k.id]
+	var o := ""
+	for f in k.faces:
+		o += str(f.get("or", "")).to_lower() + "\n"
+	var ty: String = k.type.split(" // ")[0]
+	var v := float(k.cmc)
+	var e := {"land": ty.contains("Land") and not ty.contains("Creature"), "v": v}
+	if e.land:
+		e["slow"] = _hit(o, "enters( the battlefield)? tapped(?! unless)") and not o.contains("you may pay") and not o.contains("if you don't")
+	else:
+		var land := _hit(o, LANDS)
+		if _hit(o, "\\{t\\}[^\\n.]*: add|\\badd (\\{|one mana|two mana|three mana|x mana|an amount)|create (a|two|three|x|that many)[^.\\n]* treasure|" + LANDS + "[^.\\n]*battlefield"):
+			e["rampa"] = _by(v, [3.0, 2.2, 1.4, 0.7, 0.35, 0.2])
+		if _hit(o, "draws? (a|two|three|four|five|six|seven|x|that many|cards)"):
+			e["robo"] = _by(v, [1.8, 1.6, 1.3, 1.1, 0.8, 0.6])
+		if not land and _hit(o, "search your library for (a|an|up to \\w+)( [\\w-]+){0,4} cards?"):
+			e["tutor"] = _by(v, [2.4, 2.2, 1.8, 1.2, 0.9, 0.6])
+		if _hit(o, "(destroy|exile) target|to its owner.s hand|deals? [\\dx]+ damage to (any target|target creature)|target (player|opponent) sacrifices"):
+			e["quitar"] = _by(v, [1.8, 1.6, 1.3, 0.9, 0.6, 0.35])
+		if o.contains("counter target"):
+			e["contra"] = _by(v, [2.0, 1.8, 1.4, 1.0, 0.6, 0.4])
+		if _hit(o, "rather than pay|without paying its mana cost, if|if you control a commander, you may cast"):
+			e["gratis"] = 1.0
+		if _hit(o, "(destroy|exile) (all|each)|all creatures get -"):
+			e["barrer"] = 1.0
+		if o.contains("extra turn"):
+			e["turnos"] = 1.0
+		if _hit(o, "opponents can.t|cost \\{\\d\\} more|don.t untap|can.t cast more than one|players can.t"):
+			e["frenos"] = 0.7
+	_seen[k.id] = e
+	return e
+
+## Medidas en bruto y ya acotadas, en el orden del modelo.
+static func traits(deck: Dictionary) -> Dictionary:
+	var L := data()
+	var r := {"tierras": 0.0, "giradas": 0.0, "rampa": 0.0, "rapido": 0.0, "curva": 0.0, "gordas": 0.0, "robo": 0.0, "tutor": 0.0, "quitar": 0.0,
+		"contra": 0.0, "gratis": 0.0, "barrer": 0.0, "combos": 0.0, "gc": 0.0, "turnos": 0.0, "frenos": 0.0, "baratas": 0.0}
+	var has := {}
+	var sp := 0
+	for c in deck.cards:
+		var k: Dictionary = Cards.db.get(c.id, {})
+		if k.is_empty():
+			continue
+		var en: String = str(k.n).split(" // ")[0]
+		has[en] = float(k.cmc)
+		r.gc += 1.0 if L.gc.has(en) else 0.0
+		r.rapido += 1.0 if L.fast.has(en) else 0.0
+		r.frenos += 1.0 if L.mld.has(en) else 0.0
+		var e := _card(k)
+		if e.land:
+			r.tierras += c.q
+			r.giradas += c.q if e.slow else 0
+			continue
+		sp += c.q
+		r.curva += e.v * c.q
+		r.gordas += c.q if e.v >= 6 else 0
+		r.baratas += c.q if e.v <= 2 else 0
+		for x in ["rampa", "robo", "tutor", "quitar", "contra", "gratis", "barrer", "turnos", "frenos"]:
+			r[x] += float(e.get(x, 0.0)) * c.q
+	for p in L.combos:
+		if has.has(p[0]) and has.has(p[1]):
+			r.combos += maxf(0.3, 1.6 - (has[p[0]] + has[p[1]]) * 0.1)
+	r.combos = log(1.0 + r.combos)
+	r.curva /= maxf(1, sp)
+	var t: float = r.tierras
+	return {"rampa": minf(r.rampa, 36) / 10, "rapido": minf(r.rapido, 6) / 2, "curva": -clampf(r.curva, 1.5, 4.5), "baratas": minf(r.baratas, 50) / 10,
+		"gordas": -minf(r.gordas, 14) / 5, "robo": minf(r.robo, 24) / 8, "tutor": sqrt(minf(r.tutor, 24)), "tierras": -minf(absf(t - 35) if t > 38 or t < 27 else 0.0, 25) / 10,
+		"giradas": -minf(r.giradas, 14) / 5, "quitar": minf(r.quitar, 16) / 5, "contra": sqrt(minf(r.contra, 14)), "gratis": sqrt(minf(r.gratis, 8)), "barrer": minf(r.barrer, 5) / 3,
+		"combos": minf(r.combos, 2.5), "gc": sqrt(minf(r.gc, 20)), "turnos": minf(r.turnos, 3) / 2, "frenos": sqrt(minf(r.frenos, 8))}
+
+static func _curve(x: float, xs: Array, ys: Array) -> float:
+	for i in range(1, xs.size()):
+		if x <= xs[i]:
+			return lerpf(ys[i - 1], ys[i], clampf(inverse_lerp(xs[i - 1], xs[i], x) if xs[i] > xs[i - 1] else 1.0, 0, 1))
+	return ys[-1]
+
+## {lv: 1 a 10, axes: {velocidad: 0 a 10...}, tips: [...]}
+static var _done := {}
+static func fine(deck: Dictionary) -> Dictionary:
+	var key := hash(deck.cards.map(func(c): return [c.id, c.q, Cards.db.has(c.id)]))
+	if not _done.has(key):
+		_done[key] = _fine(deck)
+	return _done[key].duplicate(true)
+
+static func _fine(deck: Dictionary) -> Dictionary:
+	var M: Dictionary = data().m
+	var z := traits(deck)
+	var v := {}
+	var f: float = M.c
+	for i in M.orden.size():
+		var k: String = M.orden[i]
+		f += float(M.w[i]) * z[k]
+		v[k] = clampf((z[k] - float(M.mu[i])) / float(M.sd[i]), -2.5, 2.5)
+	var ax := {}
+	var build := 0.0
+	for a in M.ejes:
+		var s := 0.0
+		for k in M.ejes[a].w:
+			s += v[k] * float(M.ejes[a].w[k])
+		if a != "remate":
+			build += s
+		ax[a] = _curve(s, M.ejes[a].q, range(0, 11))
+	f += float(M.mez) * (build - float(M.bm)) / float(M.bs)
+	var lv: float
+	if f < M.med[0]:
+		lv = maxf(1, 2 - (float(M.med[0]) - f) * 1.2)
+	elif f > M.med[4]:
+		lv = minf(10, 9 + f - float(M.med[4]))
+	else:
+		lv = _curve(f, M.med, M.anc)
+	return {"lv": snappedf(lv, 0.1), "axes": ax, "tips": _tips(v)}
+
+const HELP := {"rampa": ["Acelera bien", "Más maná barato, de coste 2 o menos"], "curva": ["Curva baja", "Cartas más baratas"], "robo": ["Roba mucho", "Más robo de cartas"],
+	"tutor": ["Encuentra lo que busca", "Algún tutor"], "tierras": ["", "Un número de tierras más normal, entre 34 y 38"], "giradas": ["Pocas tierras giradas", "Menos tierras que entran giradas"],
+	"quitar": ["Buena interacción", "Más cartas para quitar amenazas"], "combos": ["Cierra con combos", ""], "gc": ["Lleva cartas decisivas", ""]}
+
+## Lo que más lo sube y lo que más lo frena.
+static func _tips(v: Dictionary) -> Array:
+	var l: Array = HELP.keys()
+	l.sort_custom(func(a, b): return v[a] > v[b])
+	var up: Array = l.filter(func(k): return v[k] > 0.7 and HELP[k][0] != "").slice(0, 2).map(func(k): return HELP[k][0])
+	l.reverse()
+	var down: Array = l.filter(func(k): return v[k] < -0.6 and HELP[k][1] != "").slice(0, 2).map(func(k): return HELP[k][1])
+	return [up, down]
+
+static func num(x: float) -> String:
+	return ("%.1f" % x).replace(".", ",")
