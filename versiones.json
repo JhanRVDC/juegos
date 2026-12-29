@@ -1,0 +1,10 @@
+{
+ "reuniones": {
+  "code": 103,
+  "sha": "91ec6e61472f677447fa09f204bc1bb1bcf9616580be50619c25ef03c61aa3b7",
+  "sig": "AAbp0dQ6u11dGtL3cJP5SpsbWZbPYrJnwJeew/IOfARl54R8yo5sRajYeKTdmQKnGg7VmRQhllxAu0UcKpWDFLKrnHxMdzr/FePB0EIoTw+D1xT+EGULHiP9HFbSYU5CrxpfaAHOkyfLRHprcISX2Oxh4Vgb12ajxHme9bjyzSCiptVFufupjFnOv8ZNpVbAkFWlL8RRvaaZEE/ftBfoO8AwO90PJR1UTmQReipgQv+c4N89I3hTxsrKgUetM5nJ2fCnQMXAuPJJTgL1XvA8HQUlATf5o1ZTKqtanp6y0P5FXedGc9k1h57TVzhRGho9mLBy3ty62Uh5zl8Sxnohrayv5wdbUDnjGw+EJL7cqb3+Cv7RlzhHIUTL51SczhKHtYukqdUtlWXFRlW9x7QQR1k0l1xYs2Vmj7VSkOD3gxPWHs01uhuqhBDKkWxj7hCaMBiCnGCRbMoL21BIyJWVv5iyhMuN9U54/Wym23Nttw4aMaQMfJZBBr5S48E7gGBQ",
+  "v": "1.3",
+  "pck": "reuniones/juego.pck",
+  "fecha": "2026-12-29"
+ }
+}
