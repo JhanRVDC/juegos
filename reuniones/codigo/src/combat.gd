@@ -44,6 +44,10 @@ static func pt(c: Dictionary, _board := []) -> Vector2i:
 		return Vector2i(2, 2)
 	var f: Dictionary = c.x if c.has("x") else Cards.face(str(c.get("s", "")), int(c.get("f", 0)))
 	var v := Vector2i(num(f.get("p", ""), 1), num(f.get("t", ""), 1))
+	if c.has("u"):
+		var b := Aura.becomes(c)
+		if b.has("p") and str(f.get("p", "")) == "":
+			v = Vector2i(b.p, b.t)
 	v += extra(c)
 	if c.has("u"):
 		v += Aura.bonus(c)

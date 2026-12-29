@@ -24,30 +24,29 @@ func _ready():
 	Game.set_table({"active": Game.pid, "on": true}); await w(1)
 	var lib: Array = Game.me.zones.lib
 	var ty := func(c, t): return Cards.db.get(c.s, {}).get("type", "").contains(t)
-	var u: Array = lib.filter(func(c): return ty.call(c, "Creature")).slice(0, 3).map(func(c): return c.u) + lib.filter(func(c): return ty.call(c, "Land")).slice(0, 5).map(func(c): return c.u)
+	var u: Array = lib.filter(func(c): return Game.default_row(c) == 0).slice(0, 3).map(func(c): return c.u) + lib.filter(func(c): return Game.default_row(c) == 2 and lib.filter(func(k): return k.n == c.n)[0].u == c.u).slice(0, 5).map(func(c): return c.u)
 	for x in u: Game.move([x], "bf", {"put": true})
 	await w(1.5); var b = main.screen.boards[Game.pid]; await shot("g1_auto")
 	var mid := func(x): var v = b.cards[x]; return v.get_global_transform() * (v.size / 2)
 	var before := {}
 	for x in u: before[x] = mid.call(x)
-	var a: Vector2 = mid.call(u[4]); await drag(a + Vector2(10, 14), a + Vector2(-330, -20), "g2_arrastre")
-	ok(Game.by_hand() and absf(mid.call(u[4]).y - mid.call(u[5]).y) < 1.0, "cae en la misma fila que las demás tierras")
-	ok(absf(mid.call(u[4]).x - (a.x - 340)) < 40, "cae donde se suelta: %.0f / %.0f" % [mid.call(u[4]).x, a.x - 340])
+	var a: Vector2 = mid.call(u[4]); await drag(a + Vector2(10, 14), a + Vector2(-330, -14), "g2_arrastre")
+	ok(Game.by_hand() and absf(mid.call(u[4]).y - mid.call(u[5]).y) < 1.0, "soltada 28 px más arriba, queda a la misma altura")
+	ok(absf(mid.call(u[4]).x - (a.x - 340)) < 3, "y en el sitio exacto donde se suelta: %.0f / %.0f" % [mid.call(u[4]).x, a.x - 340])
 	var mv := 0.0
 	for x in u: if x != u[4]: mv = maxf(mv, mid.call(x).distance_to(before[x]))
-	print("las demás se mueven como mucho ", mv)
-	var keep: Array = u.filter(func(x): return x != u[4]).map(func(x): return [Game.find(x)[2].px, Game.find(x)[2].py])
-	await drag(mid.call(u[4]), mid.call(u[6]) + Vector2(6, 4))
-	var gap := INF
-	for x in u: if x != u[4] and absf(mid.call(x).y - mid.call(u[4]).y) < 5: gap = minf(gap, absf(mid.call(x).x - mid.call(u[4]).x))
-	ok(gap >= b.hand_size().y * 0.98, "soltada encima de otra, busca hueco: %.0f" % gap)
-	ok(keep == u.filter(func(x): return x != u[4]).map(func(x): return [Game.find(x)[2].px, Game.find(x)[2].py]), "las demás no se mueven")
+	ok(mv < 1.5, "las demás no se mueven: %.1f px" % mv)
+	await drag(mid.call(u[0]), mid.call(u[0]) + Vector2(-263, 71)); ok(mid.call(u[0]).distance_to(before[u[0]] + Vector2(-263, 71)) < 3, "lejos de otras, libre del todo")
+	await drag(mid.call(u[4]), mid.call(u[6]) + Vector2(-20, 5)); ok(absf(mid.call(u[4]).x - mid.call(u[6]).x + 20) < 13 and absf(mid.call(u[4]).y - mid.call(u[6]).y) < 1, "se puede montar encima de otra")
+	await drag(mid.call(u[4]), mid.call(u[3]) + Vector2(-b.hand_size().y - 14, 9)); var gx: float = mid.call(u[3]).x - mid.call(u[4]).x
+	ok(absf(gx - b.hand_size().y - 6) < 2 and absf(mid.call(u[4]).y - mid.call(u[3]).y) < 1, "casi al lado, se pega con hueco para girar: %.0f" % gx)
+	await drag(mid.call(u[1]), mid.call(u[2]) + Vector2(b.hand_size().x + 12, 12)); ok(absf(mid.call(u[1]).y - mid.call(u[2]).y) < 1, "dos criaturas seguidas a la misma altura")
 	for x in u.slice(3): Game.tap([x])
-	var nw: String = lib.filter(func(c): return ty.call(c, "Land"))[0].u; Game.move([nw], "bf", {"put": true}); await w(.6)
-	ok(Game.find(nw)[2].has("px") and is_equal_approx(float(Game.find(nw)[2].py), 1.0), "una tierra nueva entra en su fila"); await shot("g3_giradas")
-	main.screen.selection = u.slice(0, 2); var d0: float = Game.find(u[1])[2].px - Game.find(u[0])[2].px
-	await drag(mid.call(u[0]), mid.call(u[0]) + Vector2(-200, 0)); ok(absf(Game.find(u[1])[2].px - Game.find(u[0])[2].px - d0) < 0.06, "un grupo conserva su forma"); main.screen.selection = []
-	Game.edit([u[0]], func(c): c["px"] = 0.313; c["py"] = 0.21); Game.align(); await w(.4); ok(is_equal_approx(float(Game.find(u[0])[2].py), 0.0) and is_zero_approx(fposmod(Game.find(u[0])[2].px * Game.COLS + 0.0005, 1.0) - 0.0005), "alinear endereza")
-	Game.undo(); ok(absf(Game.find(u[0])[2].px - 0.313) < 0.001, "deshacer")
+	var nw: String = lib.filter(func(c): return Game.default_row(c) == 2)[0].u; Game.move([nw], "bf", {"put": true}); await w(.6)
+	ok(absf(mid.call(nw).y - mid.call(u[5]).y) < 1, "una tierra nueva entra a la altura de las otras"); await shot("g3_giradas")
+	main.screen.selection = [u[0], u[1]]; var d0: Vector2 = mid.call(u[1]) - mid.call(u[0])
+	await drag(mid.call(u[0]), mid.call(u[0]) + Vector2(60, 8)); ok((mid.call(u[1]) - mid.call(u[0])).distance_to(d0) < 3, "un grupo conserva su forma"); main.screen.selection = []
+	Game.edit([u[5]], func(c): c["py"] = float(c.py) - 0.1); Game.align(b.places()); await w(.5); ok(absf(mid.call(u[5]).y - mid.call(u[6]).y) < 1, "alinear endereza")
+	await shot("g5_alineada"); Game.undo(); await w(.4); ok(absf(mid.call(u[5]).y - mid.call(u[6]).y) > 5, "deshacer")
 	main.screen.focus_on(Game.others.keys()[0]); await w(.8); await shot("g4_pequena")
 	Game.tidy(); await w(.3); ok(not Game.by_hand(), "volver a automática"); print("FIN"); get_tree().quit()

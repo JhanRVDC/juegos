@@ -10,6 +10,7 @@ var zone := ""
 var hide_face := false
 var selected := false
 var stack := 0
+var buried := false   # tapada en un montón
 var table: Node
 var pic := TextureRect.new()
 var over := Control.new()
@@ -135,6 +136,10 @@ func _paint() -> void:
 		if data.get("fd", false) and int(data.get("r", 0)) == 0:
 			p = "2"
 			t = "2"
+		var turned: Dictionary = Aura.becomes(data, owner_pid) if zone == "bf" else {}
+		if turned.has("p") and p == "":
+			p = str(turned.p)
+			t = str(turned.t)
 		if p != "" or t != "":
 			var ex := Combat.extra(data) + (Aura.bonus(data, owner_pid) if zone == "bf" else Vector2i.ZERO)
 			if p.is_valid_int():
@@ -152,11 +157,15 @@ func _paint() -> void:
 				tx = "-%d" % int(c[k])
 			_badge(tx, Vector2(0, y), Vector2(0, 0), col.get(k, Color("7a5c3a")), Color.WHITE, 19 * u)
 			y += 25 * u
-		var got: Array = Aura.gained(data, owner_pid) if zone == "bf" and Game.is_creature(data) else []
+		var got: Array = Aura.gained(data, owner_pid) if zone == "bf" and not buried and Game.is_creature(data) else []
 		for i in mini(got.size(), 4):
 			_badge(Aura.label(got[i]) if i < 3 or got.size() == 4 else "+%d" % (got.size() - 3), Vector2(0, y), Vector2(0, 0), Color("2f6f73"), Color.WHITE, 15 * u)
 			y += 20 * u
-		if stack > 2:
+		for k in [["creature", "Criatura"], ["enchantment", "Encantamiento"], ["artifact", "Artefacto"]]:
+			if turned.has(k[0]) and not buried:
+				_badge(Lang.x(k[1]), Vector2(0, y), Vector2(0, 0), Color("7a4f8f"), Color.WHITE, 15 * u)
+				y += 20 * u
+		if stack > 1 and (stack > 2 or data.has("px")):
 			_badge("x%d" % stack, Vector2(s.x, 0), Vector2(1, 0), UI.INK, Color.WHITE, 21 * u)
 		if data.has("atk"):
 			_badge("Ataca a " + Game.pname(data.atk), Vector2(s.x / 2, 0), Vector2(0.5, 0), UI.DANGER, Color.WHITE, 15 * u)

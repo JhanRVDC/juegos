@@ -30,7 +30,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -1156,6 +1156,8 @@ func lobby() -> void:
 			why.text = "Todo listo. Empieza %s cuando quiera." % Game.pname(Game.table.host)
 		elif ps.size() == 1:
 			why.text = "Estás solo. Puedes empezar para probar el mazo, o esperar a tus amigos."
+		elif ps.size() < 4:
+			why.text = "Sois %d. Puedes empezar ya, o esperar a que entre alguien más." % ps.size()
 		else:
 			why.text = ""
 		if ps.size() == 1 and Game.table.host != Game.pid and Game.now() - joined_at > 8:

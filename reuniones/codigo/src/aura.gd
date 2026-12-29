@@ -31,10 +31,24 @@ static func parse(t: String) -> Array:
 			continue
 		for s in line.split("."):
 			s = s.strip_edges()
-			if s.contains("until") or s.contains("as long as") or s.contains("for each") or s.contains("where x") or s.contains("if ") or s.contains("attacking") or s.contains("during"):
+			if s.contains("until") or s.contains("as long as") and not s.begins_with("as long as it's your turn") or s.contains("for each") or s.contains("where x") or s.contains("if ") or s.contains("attacking") or s.contains("during") and not s.begins_with("during your turn, "):
 				continue
 			var e := {"p": 0, "t": 0, "kw": [], "other": false, "need": []}
 			var rest := ""
+			for turn in ["during your turn, ", "as long as it's your turn, "]:
+				if s.begins_with(turn):
+					s = s.trim_prefix(turn)
+					e["when"] = "mine"
+			var z := Combat.rx("^(?:each |all )?(noncreature |nontoken )?(lands?|artifacts?|enchantments?|treasures?) you control (?:are|is|become|becomes) (?:an? )?(\\d+)/(\\d+) [a-z ]*creatures?").search(s)
+			if z:
+				e.merge({"who": "mine", "what": z.get_string(2).trim_suffix("s"), "as": "creature", "bp": int(z.get_string(3)), "bt": int(z.get_string(4)), "non": z.get_string(1) == "noncreature "}, true)
+				if z.get_string(1) == "nontoken ":
+					e.need.append("nontoken")
+				for x in KW:
+					if Combat.rx("with [a-z, ]*" + x[0]).search(s):
+						e.kw.append(x[0])
+				out.append(e)
+				continue
 			var m := Combat.rx("^(?:equipped|enchanted) (?:creature|permanent) (gets? .*|has .*)$").search(s)
 			if m:
 				e["who"] = "host"
@@ -101,39 +115,79 @@ static func _type(c: Dictionary) -> String:
 		return str(c.x.get("type", "")).to_lower()
 	return str(Cards.db.get(str(c.get("s", "")), {}).get("type", "")).to_lower()
 
+const WHAT := {"land": "land", "artifact": "artifact", "enchantment": "enchantment", "treasure": "treasure", "creature": "creature", "token": "token"}
+
+## ¿Le llega a c, que controla p, el efecto x de la lista?
+static func _reach(x: Array, c: Dictionary, p: String) -> bool:
+	var e: Dictionary = x[2]
+	if e.get("when", "") == "mine" and Game.table.active != x[0]:
+		return false
+	if e.who == "host":
+		return x[1].get("a", "") == c.u
+	if e.who == "mine" and x[0] != p or e.who == "foes" and x[0] == p:
+		return false
+	if e.get("other", false) and x[1].u == c.u:
+		return false
+	var w: String = e.get("what", "")
+	if w == "token" and not c.get("k", false):
+		return false
+	if w == "treasure" and not (_type(c).contains("treasure") or c.n in ["Treasure", "Tesoro"]):
+		return false
+	if w in ["land", "artifact", "enchantment"] and not _type(c).contains(w):
+		return false
+	if e.get("non", false) and _type(c).contains("creature"):
+		return false
+	for n in e.get("need", []):
+		if n == "token":
+			if not c.get("k", false):
+				return false
+		elif n == "nontoken":
+			if c.get("k", false):
+				return false
+		elif COL.has(n):
+			if not str(Cards.db.get(str(c.get("s", "")), {}).get("mana", "")).contains(COL[n]):
+				return false
+		elif Combat.rx("\\b" + n + "\\b").search(_type(c)) == null:
+			return false
+	return true
+
+static func _owner(c: Dictionary, p: String) -> String:
+	if p != "":
+		return p
+	var f := Game.find_any(c.u)
+	return "" if f.is_empty() else f[0]
+
 ## Efectos que le llegan a esta carta. p: quién la controla.
 static func on(c: Dictionary, p := "") -> Array:
 	var o: Array = []
 	var l := all()
 	if l.is_empty() or not c.has("u"):
 		return o
+	p = _owner(c, p)
 	if p == "":
-		var f := Game.find_any(c.u)
-		if f.is_empty():
-			return o
-		p = f[0]
+		return o
 	for x in l:
-		var e: Dictionary = x[2]
-		if e.who == "host":
-			if x[1].get("a", "") == c.u:
-				o.append(e)
-			continue
-		if e.who == "mine" and x[0] != p or e.who == "foes" and x[0] == p:
-			continue
-		if e.get("other", false) and x[1].u == c.u:
-			continue
-		var ok := true
-		for n in e.get("need", []):
-			if n == "token":
-				ok = ok and c.get("k", false)
-			elif n == "nontoken":
-				ok = ok and not c.get("k", false)
-			elif COL.has(n):
-				ok = ok and str(Cards.db.get(str(c.get("s", "")), {}).get("mana", "")).contains(COL[n])
-			else:
-				ok = ok and Combat.rx("\\b" + n + "\\b").search(_type(c)) != null
-		if ok:
-			o.append(e)
+		if _reach(x, c, p):
+			o.append(x[2])
+	return o
+
+## En qué la convierten otras cartas: {creature: true, p, t} o vacío.
+static func becomes(c: Dictionary, p := "") -> Dictionary:
+	var l := all().filter(func(x): return x[2].get("as", "") != "")
+	if l.is_empty() or not c.has("u") or c.get("fd", false):
+		return {}
+	p = _owner(c, p)
+	var o := {}
+	if p == "":
+		return o
+	for x in l:
+		if _reach(x, c, p):
+			var e: Dictionary = x[2]
+			o[e["as"]] = true
+			if e["as"] == "creature":
+				var mv := int(Cards.db.get(str(c.get("s", "")), {}).get("cmc", 0)) if e.get("mv", false) else 0
+				o["p"] = mv if e.get("mv", false) else int(e.get("bp", 1))
+				o["t"] = mv if e.get("mv", false) else int(e.get("bt", 1))
 	return o
 
 static func bonus(c: Dictionary, p := "") -> Vector2i:

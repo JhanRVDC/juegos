@@ -328,6 +328,7 @@ func _flush() -> void:
 	_tx({"k": "st", "q": seq, "s": public_state(), "tb": table, "en": ev_n, "sid": sid})
 
 func _commit() -> void:
+	Aura._frame = -1
 	# si ya se coloca a mano, lo que entra busca sitio sin mover lo demás
 	if by_hand():
 		_pin()
@@ -468,6 +469,7 @@ func _on_msg(from: String, m: Dictionary) -> void:
 				var s: Dictionary = m.s
 				s["_q"] = m.q
 				others[from] = s
+				Aura._frame = -1
 				if is_new:
 					_send = true
 					table_changed.emit()
@@ -748,6 +750,8 @@ func default_row(c: Dictionary) -> int:
 	return 2 if en.contains("Land") else 1
 
 func is_creature(c: Dictionary) -> bool:
+	if c.has("u") and Aura.becomes(c).has("creature"):
+		return true
 	return default_row({"s": c.s, "f": c.get("f", 0), "fd": c.get("fd", false)}.merged({"x": c.x} if c.has("x") else {})) == 0
 
 func cycle(uid: String) -> void:
@@ -825,7 +829,12 @@ func set_fx(uid: String, fx: Dictionary) -> void:
 	edit([uid], fn)
 	var f := find(uid)
 	if not fx.is_empty() and not f.is_empty():
-		say("%s da %s." % [tag(f[2]), _what(fx.p, fx.t, fx.kw)])
+		var what := _what(fx.p, fx.t, fx.kw)
+		if fx.get("as", "") != "":
+			say("%s convierte %s en %s%s." % [tag(f[2]), {"land": "tierras", "artifact": "artefactos", "enchantment": "encantamientos", "treasure": "tesoros", "token": "fichas"}.get(fx.get("what", ""), "criaturas"),
+				{"creature": "criaturas", "enchantment": "encantamientos", "artifact": "artefactos"}[fx["as"]], " durante su turno" if fx.get("when", "") == "mine" else ""])
+		if what != "":
+			say("%s da %s%s." % [tag(f[2]), what, " durante su turno" if fx.get("when", "") == "mine" else ""])
 	act("change")
 
 ## Cambio de fuerza y resistencia que no se va al acabar el turno.
@@ -965,94 +974,125 @@ func move(uids: Array, zone: String, o := {}) -> void:
 			sig({"e": k, "cards": ev[k], "lib": milled})
 
 ## Coloca cartas a mano en tu mesa: at va de 0 a 1 en cada eje.
-## Cuadrícula para colocar a mano: tres filas y medias columnas. Entre carta y
-## carta van dos medias, que es lo que ocupa una girada.
-const COLS := 18
-const ROWS := 2
+# Colocar a mano es libre: "px" y "py" van de 0 a 1 en el tapete, y nadie mueve lo demás.
+const STEP := 0.118
 
 func by_hand() -> bool:
 	return me.zones.bf.any(func(c): return c.has("px") and not c.has("a"))
 
-func _cell(c: Dictionary) -> Vector2i:
-	return Vector2i(roundi(float(c.px) * COLS), roundi(float(c.py) * ROWS))
+## Lo que entra cuando ya se coloca a mano: a la derecha de las suyas y a su altura.
+func _seat_new(c: Dictionary) -> void:
+	# una ficha igual que otra va a su montón
+	if c.get("k", false):
+		var same: Array = me.zones.bf.filter(func(k): return k.u != c.u and k.has("px") and not k.has("a") and k.s == c.s and k.n == c.n)
+		var best: Array = same.filter(func(k): return k.t == c.t)
+		for k in best + same:
+			c["px"] = k.px
+			c["py"] = k.py
+			return
+	var r := clampi(int(c.get("r", 0)), 0, 2)
+	var kin: Array = me.zones.bf.filter(func(k): return k.has("px") and not k.has("a") and k.u != c.u and clampi(int(k.get("r", 0)), 0, 2) == r)
+	var y := r / 2.0
+	if kin.size() > 0:
+		# la altura donde tenga más de las suyas
+		var top := 0
+		for k in kin:
+			var n: int = kin.filter(func(q): return absf(float(q.py) - float(k.py)) < 0.02).size()
+			if n >= top:
+				top = n
+				y = float(k.py)
+	var xs: Array = me.zones.bf.filter(func(k): return k.has("px") and not k.has("a") and k.u != c.u and absf(float(k.py) - y) < 0.2).map(func(k): return float(k.px))
+	xs.sort()
+	var x := 0.5
+	if xs.size() > 0:
+		x = xs[-1] + STEP
+		if x > 1.0:
+			x = xs[0] - STEP
+		if x < 0.0:
+			var gap := 0.0
+			x = 1.0
+			for i in range(1, xs.size()):
+				if xs[i] - xs[i - 1] > gap:
+					gap = xs[i] - xs[i - 1]
+					x = (xs[i] + xs[i - 1]) / 2.0
+	c["px"] = snappedf(clampf(x, 0, 1), 0.001)
+	c["py"] = snappedf(y, 0.001)
 
-## El hueco más cercano a "at" (en casillas) donde no se pisa con las demás.
-func free_cell(at: Vector2, skip: Array, taken := []) -> Vector2i:
-	var busy: Array = taken.duplicate()
+func _pin(places := {}) -> void:
 	for c in me.zones.bf:
-		if c.has("px") and not c.has("a") and not skip.has(c.u):
-			busy.append(_cell(c))
-	var best := Vector2i.ZERO
-	var low := INF
-	for r in ROWS + 1:
-		for k in COLS + 1:
-			var d := absf(k - at.x) + absf(r - at.y) * 7.0
-			for b in busy:
-				if b.y == r:
-					d += [60.0, 25.0][absi(b.x - k)] if absi(b.x - k) < 2 else 0.0
-			if d < low - 0.001:
-				low = d
-				best = Vector2i(k, r)
-	return best
+		if c.has("px") or c.has("a"):
+			continue
+		if places.has(c.u):
+			c["px"] = snappedf(places[c.u].x, 0.001)
+			c["py"] = snappedf(places[c.u].y, 0.001)
+		else:
+			_seat_new(c)
 
-func _seat(c: Dictionary, q: Vector2i) -> void:
-	c["px"] = q.x / float(COLS)
-	c["py"] = q.y / float(ROWS)
-
-## Las que aún van solas pasan a la cuadrícula, para que no bailen al mover una.
-func _pin() -> void:
-	for r in 3:
-		var l: Array = me.zones.bf.filter(func(c): return not c.has("px") and not c.has("a") and clampi(int(c.get("r", 0)), 0, 2) == r)
-		var busy: bool = me.zones.bf.any(func(c): return c.has("px") and not c.has("a") and _cell(c).y == r)
-		var gap := minf(2.0, COLS / maxf(1.0, l.size() - 1))
-		for i in l.size():
-			if busy:
-				_seat(l[i], free_cell(Vector2(COLS / 2.0 + 0.1, r), [l[i].u]))
-			else:
-				l[i]["px"] = clampf((COLS / 2.0 + roundf((i - (l.size() - 1) / 2.0) * gap)) / COLS, 0, 1)
-				l[i]["py"] = r / float(ROWS)
-
-## at: de 0 a 1 en el tapete. snap: a la cuadrícula. from: la que se agarró, para que un grupo conserve su forma.
-func put_at(uids: Array, at: Vector2, snap := true, from := "", quiet := false) -> void:
+## at: de 0 a 1 en el tapete. from: la que se agarró, para que un grupo conserve su forma.
+## places: dónde se ven ahora las que iban solas, para que se queden ahí.
+func put_at(uids: Array, at: Vector2, from := "", places := {}, quiet := false) -> void:
 	if not quiet:
 		mark()
-	_pin()
+	_pin(places)
 	var base := Vector2.INF
 	if from != "" and not find(from).is_empty() and find(from)[2].has("px"):
 		base = Vector2(find(from)[2].px, find(from)[2].py)
 	var n := 0
-	var done: Array = []
 	for u in uids:
 		var f := find(u)
 		if f.is_empty() or f[0] != "bf":
 			continue
 		var c: Dictionary = f[2]
-		var to := at + Vector2(n * 2.0 / COLS, 0)
+		var to := at + (Vector2.ZERO if n > 0 and f[2].s == find(uids[0])[2].s and f[2].n == find(uids[0])[2].n else Vector2(n * STEP, 0))
 		if base != Vector2.INF and c.has("px"):
 			to = at + Vector2(c.px, c.py) - base
 		me.zones.bf.remove_at(f[1])
 		c.erase("a")
-		if snap:
-			_seat(c, free_cell(Vector2(to.x * COLS, to.y * ROWS), uids, done))
-			done.append(_cell(c))
-		else:
-			c["px"] = snappedf(clampf(to.x, 0, 1), 0.001)
-			c["py"] = snappedf(clampf(to.y, 0, 1), 0.001)
+		c["px"] = snappedf(clampf(to.x, 0, 1), 0.001)
+		c["py"] = snappedf(clampf(to.y, 0, 1), 0.001)
 		me.zones.bf.append(c)
 		n += 1
 	_commit()
 
-## Endereza lo que haya colocado a mano, dejando cada carta cerca de donde está.
-func align() -> void:
+## Reparte un montón en fila.
+func spread(uids: Array) -> void:
 	mark()
-	_pin()
+	var step := minf(STEP * 0.8, 0.9 / maxf(1, uids.size()))
+	var x := 0.0
+	for i in uids.size():
+		var f := find(uids[i])
+		if f.is_empty() or not f[2].has("px"):
+			continue
+		if i == 0:
+			x = minf(float(f[2].px), 1.0 - step * (uids.size() - 1))
+		f[2]["px"] = snappedf(maxf(0, x) + step * i, 0.001)
+	_commit()
+
+## Pone a la misma altura las que casi lo están y separa las que se tapan.
+func align(places := {}) -> void:
+	mark()
+	_pin(places)
 	var l: Array = me.zones.bf.filter(func(c): return c.has("px") and not c.has("a"))
-	l.sort_custom(func(a, b): return a.px < b.px)
-	var done: Array = []
-	var all: Array = l.map(func(c): return c.u)
+	l.sort_custom(func(a, b): return a.py < b.py)
+	var rows: Array = []
 	for c in l:
-		_seat(c, free_cell(Vector2(c.px * COLS, c.py * ROWS), all, done))
-		done.append(_cell(c))
+		if rows.is_empty() or float(c.py) - float(rows[-1][-1].py) > 0.17:
+			rows.append([])
+		rows[-1].append(c)
+	for r in rows:
+		var y: float = r.reduce(func(t, c): return t + float(c.py), 0.0) / r.size()
+		r.sort_custom(func(a, b): return a.px < b.px)
+		var step := minf(STEP, 1.0 / maxf(1, r.size() - 1))
+		for i in r.size():
+			r[i]["py"] = snappedf(y, 0.001)
+			if i > 0 and float(r[i].px) - float(r[i - 1].px) < step:
+				r[i]["px"] = float(r[i - 1].px) + step
+		var over: float = float(r[-1].px) - 1.0
+		if over > 0:
+			for i in range(r.size() - 1, -1, -1):
+				r[i]["px"] = minf(float(r[i].px), 1.0 - (r.size() - 1 - i) * step)
+		for c in r:
+			c["px"] = snappedf(clampf(float(c.px), 0, 1), 0.001)
 	_commit()
 
 func tidy(uids := []) -> void:

@@ -77,6 +77,16 @@ func mute(c: Dictionary) -> void:
 	pend = pend.filter(func(p): return p.u != c.u)
 	updated.emit()
 
+## Los triggers de una carta que están esperando, primero los que ya se han pasado.
+func waiting(u: String) -> Array:
+	var l: Array = pend.filter(func(p): return p.u == u)
+	l.sort_custom(func(a, b): return a.missed and not b.missed)
+	return l
+
+func done(p: Dictionary) -> void:
+	pend.erase(p)
+	updated.emit()
+
 func text_of(p: Dictionary) -> String:
 	if p.u == MONARCH:
 		return "El monarca roba una carta en su paso final."
@@ -145,7 +155,7 @@ static func parse(oracle: String, card_name: String) -> Array:
 		if eff.contains(" add ") and kinds.is_empty() and evs.all(func(e): return e.e == "phase"):
 			kinds.append("mana")
 		if evs.size() > 0 and kinds.size() > 0:
-			out.append({"i": i, "evs": evs, "kinds": kinds, "once": eff.contains("only once each turn"), "need": _need(eff),
+			out.append({"i": i, "eff": eff, "evs": evs, "kinds": kinds, "once": eff.contains("only once each turn"), "need": _need(eff),
 				"when": eff.strip_edges() if eff.strip_edges().begins_with("if ") else "",
 				"cmd": low.contains("in the command zone"), "gy": low.contains("~ from your graveyard") or low.contains("~ is in your graveyard")})
 	return out
@@ -563,7 +573,7 @@ func _fire(kind: String, who: String, d: Dictionary) -> void:
 				continue
 			for ev in t.evs:
 				if ev.e == kind and _holds(t.when) and _match(ev, kind, who, d, s):
-					_add(s, t if times == 1 else t.merged({"need": t.need * times}, true), who, kind)
+					_add(s, t if times == 1 else t.merged({"need": t.need * times, "times": times}, true), who, kind)
 					break
 
 func _match(ev: Dictionary, kind: String, who: String, d: Dictionary, s: Dictionary) -> bool:
@@ -614,12 +624,13 @@ func _add(s: Dictionary, t: Dictionary, who: String, kind: String) -> void:
 		if p.u == s.u and p.i == t.i and not p.missed:
 			if not t.once and kind != "attack":
 				p.need += t.need
+				p["times"] = int(p.get("times", 1)) + int(t.get("times", 1))
 			return
 	if t.get("once", false):
 		if fired.has(s.u + str(t.i)):
 			return
 		fired[s.u + str(t.i)] = true
-	pend.append({"u": s.u, "i": t.i, "kinds": t.kinds, "missed": false, "stamp": "", "from": who, "phase": kind == "phase", "born": kind, "need": t.need})
+	pend.append({"u": s.u, "i": t.i, "kinds": t.kinds, "missed": false, "stamp": "", "from": who, "phase": kind == "phase", "born": kind, "need": t.need, "times": int(t.get("times", 1))})
 
 ## Da por pasados los triggers abiertos que no se han visto hacer.
 func _close(which: Callable) -> void:

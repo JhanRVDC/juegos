@@ -498,6 +498,9 @@ func _useful(e: Array) -> bool:
 func _target(what: String, big: bool) -> Array:
 	var out: Array = []
 	var top := 2.4 if big else 1.0
+	var mean := 0.0
+	for p in foes():
+		mean += _threat(p) / foes().size()
 	for p in foes():
 		for c in others[p].zones.bf:
 			var ty := kind(c)
@@ -510,7 +513,7 @@ func _target(what: String, big: bool) -> Array:
 					good = true
 			if what.contains("permanent"):
 				good = not (what.contains("nonland") and land)
-			var v := Combat.worth(c) + randf() * (1.2 - sharp)
+			var v := Combat.worth(c) * clampf(_threat(p) / maxf(1.0, mean), 0.75, 1.3) + randf() * (1.2 - sharp)
 			if good and not land and v > top:
 				top = v
 				out = [p, c]
@@ -560,7 +563,7 @@ func _run(fx: Array, src: Dictionary) -> void:
 					pass
 				elif e[2] != "target creature":
 					var l: Array = foes()
-					l.sort_custom(func(a, b): return int(others[a].life) < int(others[b].life))
+					l.sort_custom(func(a, b): return (int(others[a].life) <= e[1]) if (int(others[a].life) <= e[1]) != (int(others[b].life) <= e[1]) else _threat(a) > _threat(b))
 					for p in (l if e[2].begins_with("each") else l.slice(0, 1)):
 						await _ask_foe(p, {"act": "life", "n": -e[1]}, src)
 			"wipe":
@@ -634,6 +637,17 @@ func _make(e: Array, src: Dictionary) -> void:
 func _can_attack(c: Dictionary) -> bool:
 	return is_creature(c) and not c.t and not c.has("a") and not Combat.has(c, "defender") and not Combat.text(c).contains("can't attack") and (int(came.get(c.u, -1)) != _tn() or Combat.has(c, "haste")) and Combat.pt(c, bf()).x > 0
 
+## Lo peligroso que parece cada uno: su mesa, su mano y lo sobrado que va de vida.
+func _threat(p: String) -> float:
+	var s: Dictionary = others[p]
+	var v := 2.0
+	for c in s.zones.bf:
+		v += Combat.worth(c) * (1.0 if is_creature(c) else 0.6)
+	return v + int(s.get("n_hand", 0)) * 0.5 + maxf(0, int(s.life) - 25) * 0.15
+
+## Ataques que ha recibido cada uno desde mi turno anterior, vengan de quien vengan.
+var beaten := {}
+
 func _attack() -> void:
 	await _go(4)
 	var can: Array = bf().filter(_can_attack)
@@ -642,6 +656,9 @@ func _attack() -> void:
 	var best := ""
 	var plan: Array = []
 	var top := 0.0
+	var mean := 0.0
+	for p in foes():
+		mean += _threat(p) / foes().size()
 	for p in foes():
 		var b: Array = others[p].zones.bf
 		var walls: Array = b.filter(func(c): return is_creature(c) and not c.t)
@@ -663,11 +680,19 @@ func _attack() -> void:
 		if all >= life and can.size() > walls.size():
 			go = can.duplicate()
 			dmg = all + 100
-		var v := dmg * (1.0 + 12.0 / maxf(6.0, life)) + randf() * 2.0
+		var kill: bool = dmg >= life
+		# va a por quien más asusta, no a por el más flojo, y no se ceban todas con el mismo
+		var rel := clampf(_threat(p) / maxf(1.0, mean), 0.3, 2.5)
+		var v := (4.0 + dmg) * pow(rel, 1.4) * pow(0.55, int(beaten.get(p, 0))) * randf_range(0.75, 1.25)
+		if kill:
+			v = 100.0 + rel * 10.0
+		elif foes().size() > 1 and rel < 0.6 and int(table.turn) < 7 and randf() < 0.7:
+			continue
 		if go.size() > 0 and v > top:
 			top = v
 			best = p
 			plan = go
+	beaten = {}
 	if plan.is_empty():
 		return
 	# con poca vida se guarda a alguien en casa
@@ -727,6 +752,9 @@ func _defend() -> void:
 
 func _event(from: String, e: Dictionary) -> void:
 	super(from, e)
+	if e.t == "sig" and e.s.get("e", "") == "attack" and from != pid:
+		var hit := str(e.s.get("to", ""))
+		beaten[hit] = int(beaten.get(hit, 0)) + 1
 	if e.t == "sig" and e.s.get("e", "") == "attack" and e.s.get("to", "") == pid and not is_bot(from):
 		if hit_from != from:
 			hits = []

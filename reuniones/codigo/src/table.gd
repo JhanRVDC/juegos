@@ -222,6 +222,7 @@ func _status() -> void:
 # ---------------------------------------------------------------- dibujar
 
 func refresh() -> void:
+	Aura._frame = -1
 	if size.x < 100:
 		return
 	var main_w := size.x - SIDE
@@ -536,6 +537,11 @@ func play(uids: Array) -> void:
 
 func start_drag(v: CardView, p := Vector2.ZERO):
 	var u := group(v)
+	# un montón se mueve entero; con Ctrl, solo la de encima
+	var heap: Array = boards[Game.pid].pile_of.get(v.data.u, []) if v.zone == "bf" and boards.has(Game.pid) else []
+	var whole: bool = heap.size() > 1 and not selection.has(v.data.u) and not Input.is_key_pressed(KEY_CTRL)
+	if whole:
+		u = heap.duplicate()
 	var pv := Control.new()
 	var c := CardView.new()
 	pv.add_child(c)
@@ -549,7 +555,7 @@ func start_drag(v: CardView, p := Vector2.ZERO):
 	c.place(-s / 2 - grab * s.y, s, PI / 2 if v.zone == "bf" and v.data.get("t", false) else 0.0, false)
 	c.modulate.a = 0.9
 	v.set_drag_preview(pv)
-	return {"uids": u, "zone": Game.find(v.data.u)[0], "grab": grab, "from": v.data.u}
+	return {"uids": u, "zone": Game.find(v.data.u)[0], "grab": grab, "from": v.data.u, "heap": whole}
 
 func _type(uid: String) -> String:
 	var f := Game.find(uid)
@@ -656,11 +662,15 @@ func card_menu(v: CardView) -> void:
 		return
 	var z: String = f[0]
 	var it: Array = []
+	it.append_array(_trigger_items(d))
 	if Watch.missed(d.u).size() > 0:
 		it.append(["Quitar el aviso", func(): Watch.dismiss(d.u)])
 		it.append(["No avisar más de esta carta", func(): Watch.mute(d)])
 		it.append("-")
 	var many := " (%d)" % u.size() if u.size() > 1 else ""
+	var heap: Array = boards[Game.pid].pile_of.get(d.u, []).filter(func(x): return Game.find(x).size() > 0) if z == "bf" and v.owner_pid == Game.pid else []
+	if heap.size() > 1 and u.size() == 1:
+		it.append(["Montón de %d" % heap.size(), _heap_items(heap, d)])
 	var more: Array = []
 	var two: bool = Cards.get_card(d.get("s", "")).get("faces", []).size() > 1
 	var opp := _opponents()
@@ -681,6 +691,8 @@ func card_menu(v: CardView) -> void:
 			it.append(["Subir de nivel", func(): Game.counter(u, "nivel", 1)])
 		if two and not d.get("fd", false):
 			it.append(["Dar la vuelta", func(): _transform(u)])
+		if Watch.triggers(d).size() > 0:
+			it.append(["Hacer un trigger a mano", _by_hand_items(d)])
 		it.append(["Contadores", _counter_items(d, u)])
 		it.append(["Fuerza y resistencia", _pump_items(d, u)])
 		it.append(["Efecto para toda la mesa...", func(): _fx_dialog(d)])
@@ -726,6 +738,70 @@ func card_menu(v: CardView) -> void:
 
 const COUNTERS := ["+1/+1", "-1/-1", "lealtad", "carga", "tiempo", "escudo", "aturdimiento", "aceite", "saber", "fe", "huevo", "página"]
 
+## Resolver lo que ha saltado; y, aunque no conste, cualquier trigger de la carta.
+func _trigger_items(d: Dictionary) -> Array:
+	var cut := func(x: String) -> String: return x if x.length() < 64 else x.left(61) + "..."
+	var it: Array = []
+	var due := Watch.waiting(d.u)
+	for p in due:
+		var times: int = maxi(1, int(p.get("times", 1)))
+		it.append(["Resolver trigger%s: %s" % [" (%d veces)" % times if times > 1 else "", cut.call(Watch.text_of(p))], func(): resolve_trigger(d, p)])
+	if it.size() > 0:
+		it.append("-")
+	return it
+
+## Cualquier trigger de la carta, aunque no haya constado que saltara.
+func _by_hand_items(d: Dictionary) -> Array:
+	var cut := func(x: String) -> String: return x if x.length() < 64 else x.left(61) + "..."
+	return Watch.triggers(d).map(func(q): return [cut.call(Watch.text_of({"u": d.u, "i": q.i})), func(): resolve_trigger(d, {"u": d.u, "i": q.i})])
+
+func resolve_trigger(d: Dictionary, p: Dictionary) -> void:
+	if resolving:
+		show_toast("Acaba antes con el trigger de ahora")
+		return
+	resolving = true
+	var eff := ""
+	if p.u == Watch.MONARCH:
+		eff = "draw a card"
+	else:
+		for q in Watch.triggers(d):
+			if q.i == p.i:
+				eff = q.eff
+				break
+	var say := Watch.text_of(p)
+	Watch.done(p)
+	# lo que haga este trigger no debe dar por hechos otros que esperan
+	var kept: Array = Watch.pend.duplicate(true)
+	var stored: Array = Watch.credits.duplicate(true)
+	if p.u != Watch.MONARCH:
+		Game.say("resuelve el trigger de %s." % Game.tag(d))
+	var r := Resolver.new(self)
+	add_child(r)
+	var ok := true
+	for i in maxi(1, int(p.get("times", 1))):
+		ok = await r.run(d, eff) and ok
+	r.queue_free()
+	for k in kept:
+		if not Watch.pend.any(func(x): return x.u == k.u and x.i == k.i):
+			Watch.pend.append(k)
+	Watch.credits = stored
+	Watch.updated.emit()
+	resolving = false
+	if not ok:
+		var v := UI.dialog(self, "Este tienes que hacerlo tú", 560)
+		var l := UI.label(say, 19)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		v.add_child(l)
+var resolving := false
+
+## Todos los que ya han saltado, uno detrás de otro.
+func resolve_all() -> void:
+	for p in Watch.pend.filter(func(x): return x.missed):
+		var f := Game.find(p.u)
+		if p.u == Watch.MONARCH or not f.is_empty():
+			await resolve_trigger({} if f.is_empty() else f[2], p)
+
 func _counter_items(d: Dictionary, u: Array) -> Array:
 	var have: Dictionary = d.get("c", {})
 	var it: Array = []
@@ -744,6 +820,19 @@ func _counter_items(d: Dictionary, u: Array) -> Array:
 	it.append(["Más tipos", COUNTERS.slice(7).map(func(k): return ["Poner " + k, func(): Game.counter(u, k, 1)])])
 	it.append("-")
 	it.append(["Otro, o poner varios...", func(): _other_counter(u)])
+	return it
+
+## Lo que se hace con varias iguales a la vez.
+func _heap_items(heap: Array, d: Dictionary) -> Array:
+	var some := func(title: String, cb: Callable): return func(): _num(title, "Hacerlo", func(n): cb.call(heap.slice(-mini(n, heap.size()))))
+	var turn := "Enderezar" if d.t else "Girar"
+	var it: Array = [[turn + " todas", func(): Game.tap(heap)], [turn + " varias...", some.call("¿Cuántas?", func(l): Game.tap(l))], "-",
+		["Sacrificar varias...", some.call("¿Cuántas sacrificas?", func(l): Game.move(l, "gy", {"sac": true}))], ["Sacrificar todas", func(): Game.move(heap, "gy", {"sac": true})], "-",
+		["Elegirlas todas", func(): select(heap)], ["Elegir varias...", some.call("¿Cuántas?", func(l): select(l))]]
+	if Game.is_creature(d):
+		it.append(["Atacar con todas a", _per_player(func(p): Game.attack(heap, p))])
+	if d.has("px"):
+		it.append(["Deshacer el montón", func(): Game.spread(heap)])
 	return it
 
 func _double_items(u: Array) -> Array:
@@ -817,34 +906,76 @@ func _grant_dialog(u: Array) -> void:
 		UI.close(v), true))
 
 func _fx_dialog(d: Dictionary) -> void:
-	var v := UI.dialog(self, "Efecto para toda la mesa", 620)
-	var l := UI.label("Dura mientras esta carta siga en la mesa, y cuenta también para las criaturas que entren después.", 17, UI.SOFT)
+	var v := UI.dialog(self, "Efecto para toda la mesa", 640)
+	var l := UI.label("Dura mientras esta carta siga en la mesa, y cuenta también para lo que entre después.", 17, UI.SOFT)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(l)
 	var auto: Array = Aura.parse(Combat.text(d))
 	var now: Dictionary = d.fx if d.has("fx") else (auto[0] if auto.size() > 0 else {"p": 0, "t": 0, "kw": [], "who": "mine"})
 	if not d.has("fx") and auto.size() > 0:
 		v.add_child(UI.label("Ya se aplica solo por lo que dice la carta. Cámbialo si no es correcto.", 17, UI.LIGHT))
-	var read := _power_form(v, int(now.p), int(now.t), now.kw)
-	var who := [["mine", false, "A todas mis criaturas"], ["mine", true, "A mis otras criaturas"], ["all", false, "A todas las criaturas de la mesa"], ["foes", false, "A las criaturas de los rivales"]]
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 14)
+	g.add_theme_constant_override("v_separation", 8)
+	v.add_child(g)
+	var pick := func(title: String, opts: Array, sel: int) -> OptionButton:
+		g.add_child(UI.label(title, 18))
+		var o := OptionButton.new()
+		o.size_flags_horizontal = SIZE_EXPAND_FILL
+		for x in opts:
+			o.add_item(x)
+		o.select(maxi(0, sel))
+		g.add_child(o)
+		return o
+	var whats := [["", "Criaturas"], ["land", "Tierras"], ["artifact", "Artefactos"], ["enchantment", "Encantamientos"], ["treasure", "Tesoros"], ["token", "Fichas"]]
+	var who := [["mine", false, "Las mías"], ["mine", true, "Las mías, menos esta"], ["all", false, "Las de todos"], ["foes", false, "Las de los rivales"]]
 	if d.get("a", "") != "":
-		who.append(["host", false, "Solo a la criatura anexada"])
-	var o := OptionButton.new()
+		who.append(["host", false, "Solo la carta a la que está anexada"])
+	var kinds := [["", "En nada"], ["creature", "En criaturas"], ["enchantment", "En encantamientos"], ["artifact", "En artefactos"]]
+	var o1: OptionButton = pick.call("A qué cartas", whats.map(func(x): return x[1]), whats.map(func(x): return x[0]).find(now.get("what", "")))
+	var iw := 0
 	for i in who.size():
-		o.add_item(who[i][2])
 		if who[i][0] == now.who and who[i][1] == bool(now.get("other", false)):
-			o.select(i)
-	v.add_child(o)
+			iw = i
+	var o2: OptionButton = pick.call("De quién", who.map(func(x): return x[2]), iw)
+	var o3: OptionButton = pick.call("Se convierten", kinds.map(func(x): return x[1]), kinds.map(func(x): return x[0]).find(now.get("as", "")))
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 10)
+	h.add_child(UI.label("de", 18))
+	var nums: Array = []
+	for x in [now.get("bp", 1), now.get("bt", 1)]:
+		var n := SpinBox.new()
+		n.max_value = 99
+		n.value = int(x)
+		n.custom_minimum_size.x = 90
+		if nums.size() > 0:
+			h.add_child(UI.label("/", 18))
+		h.add_child(n)
+		nums.append(n)
+	var mv := CheckBox.new()
+	mv.text = "Igual a su coste"
+	mv.button_pressed = now.get("mv", false)
+	h.add_child(mv)
 	v.add_child(h)
-	h.add_child(UI.button("Aplicar", func():
+	var o4: OptionButton = pick.call("Cuándo", ["Todo el rato", "Solo durante mi turno"], 1 if now.get("when", "") == "mine" else 0)
+	h.visible = o3.selected == 1
+	o3.item_selected.connect(func(i): h.visible = i == 1)
+	v.add_child(UI.label("Y además les da", 18, UI.SOFT))
+	var read := _power_form(v, int(now.p), int(now.t), now.kw)
+	var b := HBoxContainer.new()
+	b.add_theme_constant_override("separation", 10)
+	v.add_child(b)
+	b.add_child(UI.button("Aplicar", func():
 		var r: Array = read.call()
-		var need: Array = now.get("need", []) if who[o.selected][0] == now.who else []
-		Game.set_fx(d.u, {"p": r[0], "t": r[1], "kw": r[2], "who": who[o.selected][0], "other": who[o.selected][1], "need": need})
+		for n in nums:
+			n.apply()
+		var same: bool = who[o2.selected][0] == now.who and whats[o1.selected][0] == now.get("what", "")
+		Game.set_fx(d.u, {"p": r[0], "t": r[1], "kw": r[2], "who": who[o2.selected][0], "other": who[o2.selected][1], "need": now.get("need", []) if same else [],
+			"what": whats[o1.selected][0], "as": kinds[o3.selected][0], "bp": int(nums[0].value), "bt": int(nums[1].value), "mv": mv.button_pressed, "when": "mine" if o4.selected == 1 else ""})
 		UI.close(v), true))
 	if d.has("fx"):
-		h.add_child(UI.button("Quitar el efecto", func():
+		b.add_child(UI.button("Quitar el efecto", func():
 			Game.set_fx(d.u, {})
 			UI.close(v)))
 
@@ -1211,6 +1342,7 @@ func player_menu(p: String) -> void:
 	if p == Game.pid:
 		it = [
 			["Volver a seguir el turno" if focus_pid == p else "Fijar mi mesa en grande", func(): focus_on(p)],
+			["Resolver mis triggers pendientes (%d)" % Watch.pend.filter(func(x): return x.missed).size(), resolve_all if Watch.pend.any(func(x): return x.missed) else Callable()],
 			"-",
 			["Vidas", [["+5", func(): Game.set_life(int(Game.me.life) + 5)], ["-5", func(): Game.set_life(int(Game.me.life) - 5)], ["Poner a...", func(): _num("Tus vidas", "Cambiar", func(n): Game.set_life(n))]]],
 			["Daño de comandante...", commander_dialog],
@@ -1228,7 +1360,7 @@ func player_menu(p: String) -> void:
 				["Todos sus contadores", func(): Game.double_counters(Game.me.zones.bf.filter(Game.is_creature).map(func(c): return c.u))],
 				["Contadores de todo lo que tengo en mesa", func(): Game.double_counters(Game.me.zones.bf.map(func(c): return c.u))]]],
 			["Enderezar todo", Game.untap_all],
-			["Alinear lo colocado a mano", func(): Game.align()],
+			["Alinear lo colocado a mano", func(): Game.align(boards[Game.pid].places())],
 			["Que mi mesa se coloque sola", func(): Game.tidy()],
 			["Taparme la mano" if Game.me.show else "Jugar con la mano a la vista", func():
 				Game.set_me({"show": not Game.me.show})
@@ -1331,7 +1463,7 @@ func help() -> void:
 	g.add_theme_constant_override("v_separation", 7)
 	v.add_child(g)
 	for r in [["Jugar una carta", "Doble clic en la mano, o arrástrala a tu tapete"], ["Girar o enderezar", "Clic en la carta"], ["Todo lo demás de una carta", "Clic derecho sobre ella"],
-		["Elegir varias", "Arrastra un recuadro sobre el tapete, o Ctrl + clic"], ["Colocar tus cartas donde quieras", "Arrástralas por tu tapete: van a la cuadrícula. Con Alt, sin cuadrícula. Para que se coloquen solas: clic derecho en tu nombre"], ["Atacar, señalar, dar el control", "Arrastra tu carta sobre el tapete de un rival"],
+		["Elegir varias", "Arrastra un recuadro sobre el tapete, o Ctrl + clic"], ["Colocar tus cartas donde quieras", "Arrástralas por tu tapete. Cerca de otra se ponen a su altura; con Alt, no. Para que se coloquen solas: clic derecho en tu nombre"], ["Atacar, señalar, dar el control", "Arrastra tu carta sobre el tapete de un rival"],
 		["Anexar un aura o equipo", "Suéltalo encima de la criatura"], ["Robar", "D, o doble clic en la biblioteca"], ["Scry, surveil, milear, buscar, cascada", "Clic derecho en tu biblioteca"],
 		["Vidas", "Botones - y +, o clic en el número para escribirlo"], ["Veneno, daño de comandante, monarca", "Clic derecho en tu tapete"], ["Fijar una mesa en grande", "Doble clic en su tapete. V: la tuya o la del turno"],
 		["Siguiente fase", "Barra espaciadora"], ["Enderezar todo", "U"], ["Resaltar una carta para todos", "Clic con la rueda, o H con el ratón encima"], ["Fichas", "T"], ["Contador +1/+1", "Ratón encima y tecla + o -"], ["Mandar al cementerio", "Ratón encima y tecla Supr"], ["Ver la otra cara", "F"], ["Escribir en el chat", "Intro"], ["Quitar un aviso de trigger", "Clic en el ! de la carta"], ["Deshacer", "Ctrl + Z"]]:
@@ -1493,9 +1625,9 @@ func _check_end() -> void:
 
 ## La IA te pide algo: perder vidas, mandar una carta al cementerio, bloquear...
 func _asked(from: String, e: Dictionary) -> void:
-	if e.t != "ask" or not Game.is_bot(from):
+	if e.t != "ask" or not Game.is_bot(from) and not str(e.get("act", "")) in ["life", "draw", "mill", "discard", "sac", "wipe", "gy", "ex", "hand", "lib", "take", "tap", "count"]:
 		return
-	if e.get("ok", false):
+	if e.get("ok", false) and Game.is_bot(from):
 		Game.obey(e)
 		return
 	if e.act == "attack":
@@ -1521,7 +1653,7 @@ func _asked(from: String, e: Dictionary) -> void:
 		cv.place(Vector2.ZERO, o.custom_minimum_size, 0, false)
 	var n := absi(int(e.get("n", 0)))
 	var what: String = {"gy": "Al cementerio", "ex": "Al exilio", "hand": "A la mano", "lib": "A la biblioteca", "take": "Dar el control", "life": "Perder %d" % n if int(e.get("n", 0)) < 0 else "Ganar %d" % n,
-		"discard": "Descartar una al azar", "sac": "Sacrificar la peor criatura", "wipe": "Mis criaturas al %s" % ("exilio" if e.get("to_ex", false) else "cementerio")}.get(e.act, "Hacerlo")
+		"discard": "Descartar una al azar" if n < 2 else "Descartar %d al azar" % n, "draw": "Robar %d" % n, "mill": "Moler %d" % n, "tap": "Girarla o enderezarla", "count": "Poner los contadores", "sac": "Sacrificar la peor criatura", "wipe": "Mis criaturas al %s" % ("exilio" if e.get("to_ex", false) else "cementerio")}.get(e.act, "Hacerlo")
 	var end := func():
 		Game.tell(from, {}, "done")
 		UI.close(v)

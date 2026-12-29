@@ -88,4 +88,4 @@ func _can_drop_data(_p: Vector2, d) -> bool:
 	return pid == Game.pid and d is Dictionary and d.has("uids")
 
 func _drop_data(_p: Vector2, d) -> void:
-	Game.move(d.uids, zone)
+	Game.move([d.from] if d.get("heap", false) else d.uids, zone)

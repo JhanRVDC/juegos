@@ -103,6 +103,7 @@ func _layout(s: Dictionary) -> void:
 	var rows: Array = [[], [], []]
 	var att := {}
 	var free: Array = []
+	homes.clear()
 	var on_table := {}
 	for p in Game.players():
 		for c in Game.state(p).get("zones", {}).get("bf", []):
@@ -117,6 +118,9 @@ func _layout(s: Dictionary) -> void:
 				free.append(c)
 			elif p == pid:
 				rows[clampi(int(c.get("r", 0)), 0, 2)].append(c)
+	pile_of.clear()
+	for r in 3:
+		rows[r] = _together(rows[r], att)
 	var w := [0.0, 0.0, 0.0]
 	for r in 3:
 		w[r] = 1.0 if rows[r].size() > 0 else 0.3
@@ -136,6 +140,14 @@ func _layout(s: Dictionary) -> void:
 		var cw := h / CardView.RATIO
 		var steps: Array = []
 		var total := 0.0
+		# las iguales se montan; si son muchas, cada vez más juntas
+		var runs: Array = []
+		for k in rows[r].size():
+			if k > 0 and _twin(rows[r][k - 1], rows[r][k], att):
+				runs[-1].append(rows[r][k].u)
+			else:
+				runs.append([rows[r][k].u])
+			pile_of[rows[r][k].u] = runs[-1]
 		for k in rows[r].size():
 			var c: Dictionary = rows[r][k]
 			var slot: float = h * 0.98 if c.t else cw
@@ -143,7 +155,7 @@ func _layout(s: Dictionary) -> void:
 			if k + 1 < rows[r].size():
 				var n: Dictionary = rows[r][k + 1]
 				if n.s == c.s and n.n == c.n and n.t == c.t and _plain(c, att) and _plain(n, att):
-					slot = (h if c.t else cw) * 0.3
+					slot = minf((h if c.t else cw) * 0.3, cw * 0.9 / maxf(1, pile_of[c.u].size() - 1))
 			slot += att.get(c.u, []).size() * cw * 0.36
 			steps.append(slot)
 			total += slot
@@ -170,19 +182,44 @@ func _layout(s: Dictionary) -> void:
 			x += steps[k] * k_sc
 	# las que su dueño ha colocado a mano, donde las dejó
 	_fit(free)
+	var heaps: Array = []
+	for c in free:
+		var put := false
+		for hp in heaps:
+			if _twin(hp[0], c, att) and absf(float(hp[0].px) - float(c.px)) < 0.006 and absf(float(hp[0].py) - float(c.py)) < 0.006:
+				hp.append(c)
+				pile_of[c.u] = pile_of[hp[0].u]
+				pile_of[c.u].append(c.u)
+				put = true
+				break
+		if not put:
+			heaps.append([c])
+			pile_of[c.u] = [c.u]
+	free = []
+	for hp in heaps:
+		free.append_array(hp)
 	for c in free:
 		var h := hand_size().y
 		var cw := hand_size().x
-		var pos := spot(Vector2(float(c.px), float(c.py)))
+		var home := spot(Vector2(float(c.px), float(c.py)))
+		var heap: Array = pile_of[c.u]
+		var pos := home + Vector2(minf(cw * 0.12, cw * 0.7 / maxf(1, heap.size() - 1)) * heap.find(c.u), 0)
+		# las giradas de un montón, al lado de las que aún no lo están
+		if c.t and free.any(func(q): return not q.t and q.s == c.s and q.n == c.n and absf(float(q.px) - float(c.px)) < 0.006 and absf(float(q.py) - float(c.py)) < 0.006):
+			pos.x += cw * 1.55
+		homes[c.u] = home
 		var a: Array = att.get(c.u, [])
 		for q in range(a.size() - 1, -1, -1):
 			var ap := pos + Vector2((q + 1) * cw * 0.36, -h * 0.06)
 			seq.append([a[q][0], a[q][1], ap - Vector2(cw, h) / 2, Vector2(cw, h)])
 			_nested(a[q][0], att, ap, Vector2(cw, h), seq)
-		seq.append([c, pid, pos - Vector2(cw, h) / 2, Vector2(cw, h), 0])
+		seq.append([c, pid, pos - Vector2(cw, h) / 2, Vector2(cw, h), heap.size() if heap[-1] == c.u else 0])
+	goal.clear()
 	for q in seq:
 		var c: Dictionary = q[0]
 		used[c.u] = true
+		if q[1] == pid and not c.has("a"):
+			goal[c.u] = homes.get(c.u, q[2] + q[3] / 2)
 		var v: CardView
 		var fresh := not cards.has(c.u)
 		if fresh:
@@ -193,6 +230,7 @@ func _layout(s: Dictionary) -> void:
 		else:
 			v = cards[c.u]
 		v.stack = q[4] if q.size() > 4 else 0
+		v.buried = pile_of.get(c.u, []).size() > 1 and pile_of[c.u][-1] != c.u
 		v.selected = table.selection.has(c.u)
 		v.setup(c, q[1], "bf")
 		v.place(q[2], q[3], PI / 2 if c.t else 0.0, not fresh)
@@ -202,11 +240,35 @@ func _layout(s: Dictionary) -> void:
 			cards[u].queue_free()
 			cards.erase(u)
 
+## Las que forman un montón con cada carta, ella incluida.
+var pile_of := {}
+var homes := {}
+
+## ¿Son iguales y sin nada que las distinga?
+func _twin(a: Dictionary, b: Dictionary, att := {}) -> bool:
+	return a.s == b.s and a.n == b.n and a.t == b.t and _plain(a, att) and _plain(b, att)
+
+## Junta las fichas iguales de una fila aunque hayan entrado en momentos distintos.
+func _together(l: Array, att: Dictionary) -> Array:
+	var o: Array = []
+	for c in l:
+		var at := -1
+		if c.get("k", false):
+			for i in range(o.size() - 1, -1, -1):
+				if _twin(o[i], c, att):
+					at = i
+					break
+		if at >= 0:
+			o.insert(at + 1, c)
+		else:
+			o.append(c)
+	return o
+
 var span := Vector2(0, 1)
 
 ## Tamaño de una carta colocada a mano.
 func hand_size() -> Vector2:
-	var h := rows_rect.size.y * 0.305
+	var h := rows_rect.size.y * 0.32
 	return Vector2(h / CardView.RATIO, h)
 
 ## En las mesas estrechas lo ocupado se estira a todo el ancho, para que no se amontone.
@@ -257,23 +319,80 @@ func _aim() -> Dictionary:
 		var f := Game.find(d.uids[0])
 		if f.is_empty() or not str(Cards.db.get(f[2].s, {}).get("type", "")).contains("Land") and Cards.is_type(f[2].s, "Instant") or Cards.is_type(f[2].s, "Sorcery"):
 			return {}
-	var at := unspot(m - d.get("grab", Vector2.ZERO) * hand_size().y)
+	return magnet(m - d.get("grab", Vector2.ZERO) * hand_size().y, d.uids)
+
+## Dónde cae una carta soltada en "q" (su centro, en píxeles). Libre, salvo que esté casi
+## a la altura de otra: entonces se pone recta con ella y, si está casi al lado, pegada.
+## Con Alt no se ajusta nada.
+func magnet(q: Vector2, skip: Array) -> Dictionary:
+	var r := _room()
+	q = q.clamp(r.position, r.end)
+	var out := {"pos": q, "line": INF}
 	if Input.is_key_pressed(KEY_ALT):
-		return {"at": at, "snap": false}
-	var c: Vector2i = Game.free_cell(Vector2(at.x * Game.COLS, at.y * Game.ROWS), d.uids)
-	return {"at": Vector2(c.x / float(Game.COLS), c.y / float(Game.ROWS)), "snap": true}
+		return out
+	var s := hand_size()
+	# encima de una igual: al montón
+	var me_f := Game.find(skip[0]) if skip.size() > 0 else []
+	if me_f.size() > 0:
+		for u in goal:
+			if not skip.has(u) and cards.has(u) and cards[u].data.s == me_f[2].s and cards[u].data.n == me_f[2].n and not cards[u].data.has("a"):
+				if absf(goal[u].x - q.x) < s.x * 0.5 and absf(goal[u].y - q.y) < s.y * 0.35:
+					out.pos = goal[u]
+					out["heap"] = true
+					return out
+	var by := s.y * 0.3
+	var row: Array = []
+	for u in cards:
+		var v: CardView = cards[u]
+		if skip.has(u) or v.owner_pid != pid or v.data.has("a"):
+			continue
+		var m: Vector2 = _going(v)
+		if absf(m.y - q.y) < by:
+			by = absf(m.y - q.y)
+			out.line = m.y
+	if out.line == INF:
+		return out
+	out.pos.y = out.line
+	var bx := s.x * 0.15
+	var f := Game.find(skip[0]) if skip.size() > 0 else []
+	var w: float = s.y if f.size() > 0 and f[2].get("t", false) else s.x
+	for u in cards:
+		var v: CardView = cards[u]
+		if skip.has(u) or v.owner_pid != pid or v.data.has("a"):
+			continue
+		var m: Vector2 = _going(v)
+		if absf(m.y - out.line) > 2:
+			continue
+		var tight: float = (w + (v.size.y if v.data.get("t", false) else v.size.x)) / 2 + 6
+		for x in [m.x + tight, m.x - tight, m.x + s.y + 6, m.x - s.y - 6]:
+			if absf(x - q.x) < bx and x >= r.position.x and x <= r.end.x:
+				bx = absf(x - q.x)
+				out.pos.x = x
+	return out
+
+## El centro de una carta en su sitio, aunque aún se esté moviendo hacia él.
+func _going(v: CardView) -> Vector2:
+	return goal.get(v.data.u, v.position + v.size / 2)
+var goal := {}
+
+## Dónde están ahora las que se colocan solas, de 0 a 1.
+func places() -> Dictionary:
+	var o := {}
+	for u in goal:
+		# las montadas quedan como un montón
+		var lead: String = pile_of[u][0] if pile_of.has(u) and goal.has(pile_of[u][0]) else u
+		o[u] = unspot(goal[lead])
+	return o
 
 func _paint_aim() -> void:
 	var a := _aim()
 	if a.is_empty():
 		return
 	var s := hand_size()
-	if a.snap:
-		for r in Game.ROWS + 1:
-			for k in range(0, Game.COLS + 1, 2):
-				top_frame.draw_circle(spot(Vector2(k / float(Game.COLS), r / float(Game.ROWS))), 2.5, Color(UI.LIGHT, 0.4), true, -1, true)
-	var b := UI.box(Color(UI.LIGHT, 0.2), 4, 0, 2, UI.LIGHT)
-	top_frame.draw_style_box(b, Rect2(spot(a.at) - s / 2, s))
+	if a.line != INF:
+		top_frame.draw_dashed_line(Vector2(rows_rect.position.x, a.line + s.y / 2 + 3), Vector2(rows_rect.end.x, a.line + s.y / 2 + 3), Color(UI.LIGHT, 0.55), 2, 10)
+	var b := UI.box(Color(UI.LIGHT, 0.16), 4, 0, 2, UI.LIGHT)
+	top_frame.draw_style_box(b, Rect2(a.pos - s / 2, s))
 
 func _nested(c: Dictionary, att: Dictionary, pos: Vector2, sz: Vector2, seq: Array) -> void:
 	var i := 1
@@ -395,11 +514,11 @@ func drop_at(p: Vector2, d: Dictionary) -> void:
 		table.drop_on_player(pid, d)
 		return
 	if d.zone == "bf":
-		var free := Input.is_key_pressed(KEY_ALT)
-		Game.put_at(d.uids, unspot(p - d.get("grab", Vector2.ZERO) * hand_size().y), not free, d.get("from", ""))
+		var to := magnet(p - d.get("grab", Vector2.ZERO) * hand_size().y, d.uids)
+		Game.put_at(d.uids, unspot(to.pos), d.get("from", ""), places())
 		return
 	var by := Game.by_hand()
-	var to := unspot(p - d.get("grab", Vector2.ZERO) * hand_size().y)
+	var to := unspot(magnet(p, d.uids).pos)
 	var row := row_at(p.y)
 	if d.zone != "bf":
 		# al jugarla va a su fila natural, salvo que se suelte aposta en otra
@@ -410,4 +529,4 @@ func drop_at(p: Vector2, d: Dictionary) -> void:
 			row = Game.default_row(f[2])
 	Game.move(d.uids, "bf", {"row": row, "index": index_at(p.x, row, d.uids)})
 	if by:
-		Game.put_at(d.uids, to, not Input.is_key_pressed(KEY_ALT), "", true)
+		Game.put_at(d.uids, to, "", {}, true)
