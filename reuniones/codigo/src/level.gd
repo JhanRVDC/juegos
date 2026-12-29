@@ -8,7 +8,7 @@ static var _d := {}
 static func data() -> Dictionary:
 	if _d.is_empty():
 		var j: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://niveles.json"))
-		for k in ["gc", "fast", "mld"]:
+		for k in ["gc", "fast", "mld", "comunes"]:
 			_d[k] = {}
 			for n in j[k]:
 				_d[k][n] = true
@@ -105,10 +105,10 @@ static func stats_line(m: Dictionary) -> String:
 	return "Curva media %s. %d tierras, %d criaturas, %d de maná, %d que roban, %d que quitan o anulan, %d tutores." % [("%.1f" % s.curva).replace(".", ","), s.tierras, s.criaturas, s.mana, s.robo, s.quitar, s.tutores]
 
 # ---------------------------------------------------------------- nivel fino
-# De 1 a 10, ajustado con 388 mazos públicos de Archidekt repartidos por bracket.
+# De 1 a 10, ajustado con 1385 mazos públicos de Archidekt repartidos por bracket.
 # Dos medidas mezcladas: lo que separa unos brackets de otros y lo bien montado que está.
 
-const AXES := [["velocidad", "Velocidad"], ["constancia", "Constancia"], ["interaccion", "Interacción"], ["remate", "Remate"]]
+const AXES := [["velocidad", "Velocidad"], ["constancia", "Constancia"], ["sinergia", "Sinergia"], ["interaccion", "Interacción"], ["remate", "Remate"]]
 static var _seen := {}
 
 static func _by(v: float, t: Array) -> float:
@@ -151,6 +151,17 @@ static func _card(k: Dictionary) -> Dictionary:
 			e["turnos"] = 1.0
 		if _hit(o, "opponents can.t|cost \\{\\d\\} more|don.t untap|can.t cast more than one|players can.t"):
 			e["frenos"] = 0.7
+		# sinergia: qué temas aprovecha y cuáles alimenta
+		var t := ty.split("—")[0].strip_edges().to_lower() + "\n" + o
+		var uses: Array = []
+		var feeds: Array = []
+		for x in data().m.temas:
+			uses.append(1 if _hit(o, x[1]) else 0)
+			feeds.append(1 if _hit(t, x[2]) else 0)
+		e["uses"] = uses
+		e["feeds"] = feeds
+		e["o"] = o
+		e["sub"] = Array(ty.split("—")[1].strip_edges().to_lower().split(" ", false)) if ty.contains("—") and ty.contains("Creature") else []
 	_seen[k.id] = e
 	return e
 
@@ -161,12 +172,15 @@ static func traits(deck: Dictionary) -> Dictionary:
 		"contra": 0.0, "gratis": 0.0, "barrer": 0.0, "combos": 0.0, "gc": 0.0, "turnos": 0.0, "frenos": 0.0, "baratas": 0.0}
 	var has := {}
 	var sp := 0
+	var rare := 0.0
 	for c in deck.cards:
 		var k: Dictionary = Cards.db.get(c.id, {})
 		if k.is_empty():
 			continue
 		var en: String = str(k.n).split(" // ")[0]
 		has[en] = float(k.cmc)
+		if not str(k.type).begins_with("Basic") and not (int(k.rk) in range(1, 8001) if int(k.get("rk", 0)) > 0 else L.comunes.has(en)):
+			rare += c.q
 		r.gc += 1.0 if L.gc.has(en) else 0.0
 		r.rapido += 1.0 if L.fast.has(en) else 0.0
 		r.frenos += 1.0 if L.mld.has(en) else 0.0
@@ -190,7 +204,72 @@ static func traits(deck: Dictionary) -> Dictionary:
 	return {"rampa": minf(r.rampa, 36) / 10, "rapido": minf(r.rapido, 6) / 2, "curva": -clampf(r.curva, 1.5, 4.5), "baratas": minf(r.baratas, 50) / 10,
 		"gordas": -minf(r.gordas, 14) / 5, "robo": minf(r.robo, 24) / 8, "tutor": sqrt(minf(r.tutor, 24)), "tierras": -minf(absf(t - 35) if t > 38 or t < 27 else 0.0, 25) / 10,
 		"giradas": -minf(r.giradas, 14) / 5, "quitar": minf(r.quitar, 16) / 5, "contra": sqrt(minf(r.contra, 14)), "gratis": sqrt(minf(r.gratis, 8)), "barrer": minf(r.barrer, 5) / 3,
-		"combos": minf(r.combos, 2.5), "gc": sqrt(minf(r.gc, 20)), "turnos": minf(r.turnos, 3) / 2, "frenos": sqrt(minf(r.frenos, 8))}
+		"combos": minf(r.combos, 2.5), "gc": sqrt(minf(r.gc, 20)), "turnos": minf(r.turnos, 3) / 2, "frenos": sqrt(minf(r.frenos, 8)),
+		"sinergia": _synergy(deck).v, "raras": -minf(rare / 10, 6)}
+
+const TRIBAL := "Tribal"
+
+## Cuánto se ayudan las cartas entre sí: por cada tema, las que lo aprovechan por las que
+## lo alimentan, comparado con lo normal. Cuenta más si el comandante va de eso.
+static func _synergy(deck: Dictionary) -> Dictionary:
+	var M: Dictionary = data().m
+	var n: int = M.temas.size()
+	var uses: Array = []
+	var feeds: Array = []
+	var cmd: Array = []
+	for i in n:
+		uses.append(0.0)
+		feeds.append(0.0)
+		cmd.append(0.0)
+	var sub := {}
+	var texts: Array = []
+	for c in deck.cards:
+		var k: Dictionary = Cards.db.get(c.id, {})
+		if k.is_empty():
+			continue
+		var e := _card(k)
+		if e.land:
+			continue
+		var q: int = mini(c.q, 30)
+		for i in n:
+			uses[i] += e.uses[i] * q
+			feeds[i] += e.feeds[i] * q
+			if c.cmd and e.uses[i] + e.feeds[i] > 0:
+				cmd[i] = 1.0
+		for s in e["sub"]:
+			sub[s] = int(sub.get(s, 0)) + q
+		texts.append([e.o, q, c.cmd])
+	var score: Array = []
+	for i in n:
+		score.append((sqrt(minf(uses[i], 30) * minf(feeds[i], 45)) - float(M.tm[i])) / float(M.ts[i]) + 0.6 * cmd[i])
+	var kin := sub.keys()
+	kin.sort_custom(func(a, b): return sub[a] > sub[b])
+	var best := 0.0
+	var mine := 0.0
+	var who := ""
+	for s in kin.slice(0, 3):
+		if s == "human" and sub[s] < 18:
+			continue
+		var p: String = "\\b" + s + "(s|es)?\\b" if not s.ends_with("f") else "\\b" + s.left(-1) + "(f|ves)\\b"
+		var pp := 0
+		var led := false
+		for t in texts:
+			if _hit(t[0], p):
+				pp += t[1]
+				led = led or t[2]
+		var x := sqrt(minf(pp, 30) * minf(sub[s], 45))
+		if x > best:
+			best = x
+			mine = 1.0 if led else 0.0
+			who = s
+	score.append((best - float(M.tm[n])) / float(M.ts[n]) + 0.6 * mine)
+	var top := score.duplicate()
+	top.sort()
+	var i := score.find(top[-1])
+	return {"v": top[-1] + 0.35 * maxf(0, top[-2]), "tema": TRIBAL if i == n else M.temas[i][0], "tribu": who if i == n else ""}
+
+const THEMES := {"fichas": "Fichas", "contadores": "Contadores", "sacrificio": "Sacrificio", "cementerio": "Cementerio", "hechizos": "Hechizos", "artefactos": "Artefactos",
+	"encantamientos": "Encantamientos", "tierras": "Tierras", "parpadeo": "Entradas al campo", "vida": "Ganar vidas", "equipo": "Auras y equipos", "combate": "Combate", "veneno": "Veneno", "robo": "Robar cartas", "Tribal": "Tribal"}
 
 static func _curve(x: float, xs: Array, ys: Array) -> float:
 	for i in range(1, xs.size()):
@@ -200,11 +279,32 @@ static func _curve(x: float, xs: Array, ys: Array) -> float:
 
 ## {lv: 1 a 10, axes: {velocidad: 0 a 10...}, tips: [...]}
 static var _done := {}
+static var _dirty := false
+
+static func _file() -> String:
+	return "user://niveles_%d.json" % Boot.CODE
+
+## Se guarda en el disco: con muchos mazos, calcularlos todos al abrir se notaría.
 static func fine(deck: Dictionary) -> Dictionary:
-	var key := hash(deck.cards.map(func(c): return [c.id, c.q, Cards.db.has(c.id)]))
+	if _done.is_empty() and FileAccess.file_exists(_file()):
+		var j = JSON.parse_string(FileAccess.get_file_as_string(_file()))
+		if j is Dictionary:
+			_done = j
+	var key := str(hash(deck.cards.map(func(c): return [c.id, int(c.q), bool(c.cmd), Cards.db.has(c.id)])))
 	if not _done.has(key):
+		if _done.size() > 600:
+			_done.clear()
 		_done[key] = _fine(deck)
+		if not _dirty:
+			_dirty = true
+			_save.call_deferred()
 	return _done[key].duplicate(true)
+
+static func _save() -> void:
+	_dirty = false
+	var f := FileAccess.open(_file(), FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(_done))
 
 static func _fine(deck: Dictionary) -> Dictionary:
 	var M: Dictionary = data().m
@@ -232,11 +332,13 @@ static func _fine(deck: Dictionary) -> Dictionary:
 		lv = minf(10, 9 + f - float(M.med[4]))
 	else:
 		lv = _curve(f, M.med, M.anc)
-	return {"lv": snappedf(lv, 0.1), "axes": ax, "tips": _tips(v)}
+	var sy := _synergy(deck)
+	return {"lv": snappedf(lv, 0.1), "axes": ax, "tips": _tips(v), "tema": THEMES[sy.tema], "tribu": sy.tribu}
 
 const HELP := {"rampa": ["Acelera bien", "Más maná barato, de coste 2 o menos"], "curva": ["Curva baja", "Cartas más baratas"], "robo": ["Roba mucho", "Más robo de cartas"],
 	"tutor": ["Encuentra lo que busca", "Algún tutor"], "tierras": ["", "Un número de tierras más normal, entre 34 y 38"], "giradas": ["Pocas tierras giradas", "Menos tierras que entran giradas"],
-	"quitar": ["Buena interacción", "Más cartas para quitar amenazas"], "combos": ["Cierra con combos", ""], "gc": ["Lleva cartas decisivas", ""]}
+	"quitar": ["Buena interacción", "Más cartas para quitar amenazas"], "combos": ["Cierra con combos", ""], "gc": ["Lleva cartas decisivas", ""],
+	"sinergia": ["Las cartas se ayudan entre sí", "Más cartas del mismo tema"], "raras": ["", "Cambiar cartas que casi nadie juega por otras más probadas"]}
 
 ## Lo que más lo sube y lo que más lo frena.
 static func _tips(v: Dictionary) -> Array:

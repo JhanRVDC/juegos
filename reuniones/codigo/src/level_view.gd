@@ -29,6 +29,8 @@ func show_level(x: Dictionary) -> void:
 		b.size_flags_vertical = SIZE_SHRINK_CENTER
 		b.draw.connect(_bar.bind(b, float(m.axes[a[0]])))
 		g.add_child(b)
+	if m.get("tema", "") != "":
+		add_child(UI.label("Tema principal: %s." % (Lang.x(m.tema).to_lower() + (" (%s)" % m.tribu if m.tribu != "" else "")), 15 if small else 17, UI.SOFT))
 	for i in 2:
 		if m.tips[i].size() > 0:
 			var t := UI.label(("A favor: %s." if i == 0 else "Para subirlo: %s.") % ", ".join(m.tips[i].map(func(q): return Lang.x(q).to_lower())), 15 if small else 17, UI.SOFT)

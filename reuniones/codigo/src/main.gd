@@ -30,7 +30,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -699,7 +699,7 @@ func _deck_tile(d: Dictionary, pick: Callable, why: String, tall: int, over: Cal
 		art.tree_exiting.connect(func(): if Cards.image_ready.is_connected(up): Cards.image_ready.disconnect(up))
 	b.add_child(art)
 	var lvl := Level.measure(d)
-	var line := "%s, bracket %d, nivel %s" % [" y ".join(names) if names.size() > 0 else "Sin comandante", lvl.b, Level.num(lvl.lv)]
+	var line := "Nivel %s, bracket %d. %s" % [Level.num(lvl.lv), lvl.b, " y ".join(names) if names.size() > 0 else "Sin comandante"]
 	if n != 100:
 		line += ", %d cartas" % n
 	if d.get("by", "") != "":
