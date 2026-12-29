@@ -1,0 +1,1164 @@
+extends Control
+## Portada, mazos y sala de espera.
+
+var screen: Control
+var kind := ""
+var joined_at := 0.0
+
+func _ready() -> void:
+	UI.init()
+	theme = UI.make_theme()
+	RenderingServer.set_default_clear_color(UI.TABLE)
+	get_window().min_size = Vector2i(1100, 640)
+	back = UI.backdrop()
+	add_child(back)
+	Game.table_changed.connect(_route)
+	Game.game_started.connect(_route)
+	Game.deck_offered.connect(_offered)
+	Boot.changed.connect(_update_bar)
+	Lang.start(Game.profile.get("lang", ""))
+	Boot.look_web()
+	var again := Timer.new()
+	again.wait_time = 1200
+	again.autostart = true
+	again.timeout.connect(func(): if Boot.progress < 0: Boot.look_web())
+	add_child(again)
+	if OS.has_environment("MESA_TEST") and Game.account == "":
+		Game.create_account("Prueba")
+	if Game.account == "" or Game.accounts().size() > 1:
+		people()
+	else:
+		home()
+	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+
+func _swap(c: Control, k: String) -> void:
+	# las ventanas abiertas son de la pantalla anterior
+	for d in get_children():
+		if d is ColorRect:
+			d.queue_free()
+	if screen:
+		screen.queue_free()
+	screen = c
+	kind = k
+	c.set_anchors_preset(PRESET_FULL_RECT)
+	add_child(c)
+
+func _route() -> void:
+	if Net.room == "":
+		return
+	if Game.in_game():
+		if kind != "table":
+			var t: Control = load("res://src/table.gd").new()
+			t.leave.connect(func():
+				Game.leave_room()
+				home())
+			_swap(t, "table")
+	elif kind == "table":
+		lobby()
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	if e.pressed and e.keycode == KEY_F11 and kind != "table":
+		load("res://src/table.gd").toggle_full()
+
+func _look_updates() -> void:
+	var v := UI.dialog(self, "Actualizaciones", 480)
+	var l := UI.label("Buscando...", 19)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(l)
+	var r := await Boot.look_web()
+	if not is_instance_valid(l):
+		return
+	if r == "nueva":
+		l.text = "Hay una versión nueva: %s" % Boot.offer.v
+		v.add_child(UI.button("Actualizar y reiniciar", func():
+			UI.close(v)
+			bar_hidden = false
+			Boot.start(), true))
+	elif r == "al dia":
+		l.text = "Tienes la última versión: %s" % Boot.VERSION
+	else:
+		l.text = "No he podido mirar. Comprueba la conexión y vuelve a probar."
+
+var bar: PanelContainer
+var bar_hidden := false
+
+## Aviso de versión nueva, encima de cualquier pantalla.
+func _update_bar() -> void:
+	# en plena partida no molesta: sale al volver al menú
+	if kind == "table" and Boot.progress < 0 and Boot.error == "" and Boot.offer.get("from", "") == "web":
+		return
+	if bar_hidden and Boot.progress < 0:
+		return
+	if bar:
+		bar.queue_free()
+	bar = PanelContainer.new()
+	bar.z_index = 50
+	bar.add_theme_stylebox_override("panel", UI.box(UI.TABLE.darkened(0.35), 8, 14, 2, UI.LIGHT))
+	var h := _row(14)
+	bar.add_child(h)
+	if Boot.progress >= 0:
+		h.add_child(UI.label("Actualizando: %d %%" % int(Boot.progress * 100) if Boot.progress < 1 else "Reiniciando con la versión nueva...", 18))
+	else:
+		var who := "" if Boot.offer.from == "web" else " (la tiene %s)" % Game.pname(Boot.offer.from)
+		h.add_child(UI.label(Boot.error if Boot.error != "" else "Hay una versión nueva: %s%s" % [Boot.offer.v, who], 18))
+		h.add_child(UI.button("Reintentar" if Boot.error != "" else "Actualizar y reiniciar", Boot.start, true))
+		h.add_child(UI.button("Luego", func():
+			bar_hidden = true
+			bar.queue_free()
+			bar = null))
+	add_child(bar)
+	bar.reset_size()
+	bar.position = Vector2((size.x - bar.size.x) / 2, 10)
+
+func _margin(m: int) -> MarginContainer:
+	var c := MarginContainer.new()
+	for k in ["left", "right", "top", "bottom"]:
+		c.add_theme_constant_override("margin_" + k, m)
+	return c
+
+func _col(sep := 12) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", sep)
+	return v
+
+func _row(sep := 10) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", sep)
+	return h
+
+# ---------------------------------------------------------------- portada
+
+const FADE := """
+shader_type canvas_item;
+varying vec2 p;
+""" + UI.ART + """
+uniform vec2 box = vec2(700.0, 900.0);
+uniform vec3 deep : source_color = vec3(0.10, 0.063, 0.047);
+void vertex(){ p = VERTEX / box; }
+void fragment(){
+	vec2 ts = 1.0 / TEXTURE_PIXEL_SIZE;
+	float asp = ts.x / ts.y;
+	float k = max(0.0, log2(ts.x / 626.0));
+	float tall = box.x / asp / box.y;
+	vec2 uv = vec2(p.x, p.y / tall);
+	vec2 wide = (p - 0.5) * vec2(min(1.0, tall), min(1.0, 1.0 / tall)) + 0.5;
+	vec3 c = mix(art_clean(TEXTURE, clamp(uv, 0.0, 1.0), k), art_soft(TEXTURE, wide, k), smoothstep(0.72, 1.0, uv.y));
+	float top = 1.0 - smoothstep(0.0, 0.42, p.y);
+	float low = smoothstep(0.36, 0.72, p.y);
+	c *= 1.0 - 0.58 * top;
+	c = mix(c, deep, low * 0.94);
+	COLOR = vec4(c, 1.0);
+}"""
+var hero: TextureRect
+var hero_id := ""
+
+func _show_hero(id: String) -> void:
+	hero_id = id
+	if hero and is_instance_valid(hero):
+		var t: Texture2D = Cards.big_art(id)
+		hero.texture = t if t or id != "" else load("res://portada.jpg")
+		hero.visible = hero.texture != null
+
+var back: Control
+
+## Pone los colores que tenga elegidos esta cuenta.
+func _dress() -> void:
+	var p: Array = [Game.profile.get("style", "mesa"), Game.profile.get("c1", ""), Game.profile.get("c2", "")]
+	if p == _worn:
+		return
+	_worn = p
+	UI.set_style(p[0], p[1], p[2])
+	theme = UI.make_theme()
+	RenderingServer.set_default_clear_color(UI.TABLE)
+	back.queue_free()
+	back = UI.backdrop()
+	add_child(back)
+	move_child(back, 0)
+var _worn: Array = ["mesa", "", ""]
+
+func _styles() -> void:
+	var v := UI.dialog(self, "Estilo del menú", 760)
+	var g := GridContainer.new()
+	g.columns = 4
+	g.size_flags_horizontal = SIZE_EXPAND_FILL
+	g.add_theme_constant_override("h_separation", 12)
+	g.add_theme_constant_override("v_separation", 12)
+	v.add_child(g)
+	var use := func(id: String, a := "", b := ""):
+		Game.profile["style"] = id
+		Game.profile["c1"] = a
+		Game.profile["c2"] = b
+		Game.save_profile()
+		home()
+		_styles.call_deferred()
+	for k in UI.STYLES:
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(170, 104)
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.clip_contents = true
+		b.tooltip_text = k[1]
+		var th: Control = UI.wood() if k[0] == "mesa" else UI.glow(Color(k[2]), Color(k[3]))
+		b.add_child(th)
+		var l := UI.label(k[1], 17, Color.WHITE, UI.bold)
+		l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+		l.position = Vector2(10, 74)
+		b.add_child(l)
+		if UI.style == k[0]:
+			var f := Panel.new()
+			var bx := UI.box(Color.TRANSPARENT, 2, 0, 4, UI.LIGHT)
+			bx.draw_center = false
+			f.add_theme_stylebox_override("panel", bx)
+			f.set_anchors_preset(PRESET_FULL_RECT)
+			f.mouse_filter = MOUSE_FILTER_IGNORE
+			b.add_child(f)
+		b.pressed.connect(use.bind(k[0]))
+		g.add_child(b)
+	v.add_child(UI.label("O con tus colores", 20, UI.TEXT, UI.display))
+	var h := _row(14)
+	v.add_child(h)
+	var pick: Array = []
+	for x in [["Brillos y botones", UI.c1], ["Fondo", UI.c2]]:
+		h.add_child(UI.label(x[0], 18))
+		var c := ColorPickerButton.new()
+		c.color = x[1]
+		c.edit_alpha = false
+		c.custom_minimum_size = Vector2(90, 40)
+		h.add_child(c)
+		pick.append(c)
+	h.add_child(UI.button("Usar estos colores", func(): use.call("propio", pick[0].color.to_html(false), pick[1].color.to_html(false)), true))
+
+func home() -> void:
+	_dress()
+	var root := Control.new()
+	_swap(root, "home")
+	if not Boot.offer.is_empty():
+		_update_bar.call_deferred()
+	hero = TextureRect.new()
+	hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hero.stretch_mode = TextureRect.STRETCH_SCALE
+	hero.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	hero.mouse_filter = MOUSE_FILTER_IGNORE
+	hero.anchor_bottom = 1
+	hero.anchor_right = 0.42
+	var sm := ShaderMaterial.new()
+	sm.shader = Shader.new()
+	sm.shader.code = FADE
+	sm.set_shader_parameter("deep", UI.DEEP)
+	hero.material = sm
+	hero.resized.connect(func(): sm.set_shader_parameter("box", hero.size))
+	root.add_child(hero)
+	var up := func(k: String):
+		if hero_id != "" and k.begins_with(hero_id) and k.ends_with("art"):
+			_show_hero(hero_id)
+	Cards.image_ready.connect(up)
+	if Game.profile.get("lang", "") != "" and Game.profile.lang != Lang.now:
+		Lang.use(Game.profile.lang)
+	root.tree_exiting.connect(func(): Cards.image_ready.disconnect(up))
+	var first := ""
+	for d in Cards.list_decks():
+		for c in d.cards:
+			if c.cmd and (first == "" or d.name == Game.profile.get("last", "")):
+				first = c.id
+	_show_hero(first)
+
+	var lm := _margin(48)
+	lm.anchor_right = 0.42
+	lm.anchor_bottom = 1
+	root.add_child(lm)
+	var l := _col(12)
+	lm.add_child(l)
+	var tt := VBoxContainer.new()
+	tt.add_theme_constant_override("separation", -30)
+	l.add_child(tt)
+	for w in ["Reuniones", "Mágicas"]:
+		tt.add_child(UI.label(w, 68, UI.TEXT, UI.display))
+	var sp := Control.new()
+	sp.size_flags_vertical = SIZE_EXPAND_FILL
+	l.add_child(sp)
+	var who := _row(14)
+	l.add_child(who)
+	var av := Avatar.new(Game.profile.name, Game.profile.get("art", ""))
+	av.custom_minimum_size = Vector2(58, 58)
+	who.add_child(av)
+	var nm := UI.label(Game.profile.name if Game.profile.name != "" else "Sin nombre", 28, UI.TEXT, UI.display)
+	nm.size_flags_horizontal = SIZE_EXPAND_FILL
+	nm.clip_text = true
+	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	who.add_child(nm)
+	var ac := UI.button("Mi cuenta", func(): pass)
+	ac.size_flags_vertical = SIZE_SHRINK_CENTER
+	ac.pressed.connect(func():
+		UI.menu(self, [["Tapete y reverso", func(): Look.open(self)], ["Estilo del menú", _styles], ["Idioma", _languages], ["Cambiar el nombre", _rename], ["Buscar actualizaciones", _look_updates], "-", ["Cambiar de persona", people]], ac.global_position + Vector2(0, ac.size.y + 4)))
+	who.add_child(ac)
+	var err := UI.label("", 17, UI.DANGER)
+	var named := func() -> bool:
+		if Game.profile.name == "":
+			_rename()
+			return false
+		return true
+	var mk := UI.button("Crear una sala", func():
+		if named.call():
+			Game.create_room()
+			lobby(), true)
+	mk.custom_minimum_size.y = 54
+	mk.add_theme_font_size_override("font_size", 21)
+	l.add_child(mk)
+	l.add_child(UI.button("Jugar contra la IA", func():
+		if named.call():
+			solo_dialog()))
+	var j := _row()
+	l.add_child(j)
+	var code := LineEdit.new()
+	code.placeholder_text = "Código de la sala"
+	code.size_flags_horizontal = SIZE_EXPAND_FILL
+	code.custom_minimum_size.y = 46
+	code.max_length = 12
+	j.add_child(code)
+	var go := func(_x = null):
+		var c := Net.clean_code(code.text)
+		if c.length() != 8:
+			err.text = "El código tiene 8 letras y números, por ejemplo KXTR-4827."
+		elif named.call():
+			Game.join_room(c)
+			lobby()
+			_route()
+	code.text_submitted.connect(go)
+	j.add_child(UI.button("Unirse", go))
+	l.add_child(err)
+	for r in Game.saved_rooms():
+		var ps: String = ", ".join(r.names) if r.names.size() > 0 else "nadie más"
+		l.add_child(UI.button("Volver a %s (con %s)" % [Net.pretty_code(r.code), ps], func():
+			if named.call():
+				Game.join_room(r.code)
+				lobby()
+				_route()))
+	var legal := UI.label("Juego de aficionados, gratuito y no oficial. Magic: The Gathering es de Wizards of the Coast, que no lo aprueba ni lo respalda. Datos e imágenes de cartas: Scryfall. Versión " + Boot.VERSION + ".", 13, UI.SOFT)
+	legal.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_child(legal)
+
+	var rm := _margin(48)
+	rm.anchor_left = 0.42
+	rm.anchor_right = 1
+	rm.anchor_bottom = 1
+	rm.add_theme_constant_override("margin_left", 40)
+	root.add_child(rm)
+	var r := _col(14)
+	rm.add_child(r)
+	var hh := _row()
+	r.add_child(hh)
+	var t := UI.label("Tus mazos", 34, UI.TEXT, UI.display)
+	t.size_flags_horizontal = SIZE_EXPAND_FILL
+	hh.add_child(t)
+	hh.add_child(UI.button("Crear mazo", func(): brew({})))
+	hh.add_child(UI.button("Ver mazos", explore))
+	hh.add_child(UI.button("Añadir mazo", func(): deck_editor({}, func(_d): home())))
+	r.add_child(_deck_list(func(dk): deck_editor(dk, func(_d): home()), 176, _show_hero))
+
+func brew(d: Dictionary) -> void:
+	var b: Control = load("res://src/brew_ui.gd").new()
+	b.deck = d
+	_swap(b, "brew")
+	b.closed.connect(func(x: Dictionary):
+		if x.has("cards"):
+			_store(x)
+		home())
+
+func explore() -> void:
+	var e: Control = load("res://src/explore.gd").new()
+	_swap(e, "explore")
+	e.closed.connect(home)
+	e.chosen.connect(func(kind: String, id: String):
+		var v := UI.dialog(self, "Trayendo el mazo", 520)
+		var l := UI.label("Leyendo el mazo...", 18, UI.SOFT)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(l)
+		var meta := await Cards.read_link(kind, id)
+		var res: Dictionary = meta if meta.has("error") else await Cards.resolve_rows(meta.rows, Game.profile.cards, func(t): if is_instance_valid(l): l.text = t)
+		if not is_instance_valid(l):
+			return
+		if res.has("error"):
+			l.text = res.error
+			return
+		UI.close(v)
+		var d := _finish(res, meta)
+		_deck_review(UI.dialog(self, d.name, 980), d, func(_x): home()))
+
+func _languages() -> void:
+	var v := UI.dialog(self, "Idioma", 520)
+	for what in [["lang", "Idioma del juego"], ["cards", "Idioma de las cartas"]]:
+		v.add_child(UI.label(what[1], 20, UI.TEXT, UI.bold))
+		var o := OptionButton.new()
+		for k in Lang.LIST:
+			o.add_item(k[1 if what[0] == "lang" else 2])
+		for i in Lang.LIST.size():
+			if Lang.LIST[i][0] == (Lang.now if what[0] == "lang" else Game.profile.cards):
+				o.select(i)
+		v.add_child(o)
+		if what[0] == "lang":
+			o.item_selected.connect(func(i):
+				Game.profile["lang"] = Lang.LIST[i][0]
+				Game.save_profile()
+				Lang.use(Lang.LIST[i][0])
+				home()
+				_languages())
+		else:
+			o.item_selected.connect(func(i):
+				Game.profile.cards = Lang.LIST[i][0]
+				Game.save_profile())
+	var msg := UI.label("Los mazos nuevos vendrán en ese idioma. Las cartas que no se hayan impreso en él salen en inglés.", 16, UI.SOFT)
+	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(msg)
+	var go := UI.button("Pasar mis mazos a ese idioma", func(): pass)
+	v.add_child(go)
+	go.pressed.connect(func():
+		go.disabled = true
+		var l := Cards.list_decks()
+		for i in l.size():
+			if is_instance_valid(msg):
+				msg.text = "%d de %d: %s" % [i + 1, l.size(), l[i].name]
+			var rows: Array = l[i].cards.map(func(c): return {"card": Cards.db.get(c.id, {}), "c": c}).filter(func(r): return not r.card.is_empty())
+			if Game.profile.cards == "en":
+				await Cards.to_english(rows)
+			else:
+				await Cards.to_language(rows, Game.profile.cards)
+			for r in rows:
+				r.c.id = r.card.id
+			Cards.save_deck(l[i])
+			Cards.preload_deck(l[i].cards)
+		if is_instance_valid(go):
+			msg.text = "Hecho."
+			go.disabled = false
+			home()
+			_languages())
+
+func _rename() -> void:
+	UI.ask_text(self, "¿Cómo te llamas?", Game.profile.name, "Guardar", func(t: String):
+		t = _clean_name(t)
+		if t != "":
+			Game.profile.name = t
+			Game.save_profile()
+			Game._blank()
+			home())
+
+func _clean_name(t: String) -> String:
+	return t.strip_edges().replace("%", "").left(16).strip_edges()
+
+# ---------------------------------------------------------------- contra la IA
+
+func solo_dialog() -> void:
+	var decks := Cards.list_decks()
+	if decks.is_empty():
+		deck_editor({}, func(_d):
+			home()
+			solo_dialog())
+		return
+	var v := UI.dialog(self, "Jugar contra la IA", 620)
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 18)
+	g.add_theme_constant_override("v_separation", 12)
+	v.add_child(g)
+	var opt := func(t: String, l: Array, sel: int) -> OptionButton:
+		g.add_child(UI.label(t, 19))
+		var o := OptionButton.new()
+		o.size_flags_horizontal = SIZE_EXPAND_FILL
+		o.clip_text = true
+		for x in l:
+			o.add_item(x)
+		o.select(clampi(sel, 0, l.size() - 1))
+		g.add_child(o)
+		return o
+	var pf: Dictionary = Game.profile.get("solo", {})
+	var last := 0
+	for i in decks.size():
+		if decks[i].name == Game.profile.get("last", ""):
+			last = i
+	var od: OptionButton = opt.call("Tu mazo", decks.map(func(d): return "%s, bracket %d" % [d.name, Level.measure(d).b]), last)
+	var on: OptionButton = opt.call("Rivales", ["1", "2", "3"], int(pf.get("n", 3)) - 1)
+	var ob: OptionButton = opt.call("Bracket", range(1, 6).map(func(i): return "%d, %s" % [i, Level.NAMES[i]]), int(pf.get("b", Level.measure(decks[last]).b)) - 1)
+	var oq: OptionButton = opt.call("Sus mazos", ["Públicos de ese bracket, de Archidekt", "Los míos guardados"], int(pf.get("q", 0)))
+	var os: OptionButton = opt.call("Ritmo", ["Tranquilo", "Normal", "Rápido"], int(pf.get("s", 1)))
+	var msg := UI.label("La IA juega tierras, hechizos, ataques y bloqueos sencillos. No entiende todas las cartas: si se salta algo, dile qué hacer con clic derecho sobre ella o sus cartas.", 16, UI.SOFT)
+	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(msg)
+	var go := UI.button("Empezar", func(): pass, true)
+	go.custom_minimum_size.y = 50
+	v.add_child(go)
+	go.pressed.connect(func():
+		go.disabled = true
+		var b := ob.selected + 1
+		var n := on.selected + 1
+		Game.profile["solo"] = {"n": n, "b": b, "q": oq.selected, "s": os.selected}
+		Game.save_profile()
+		var mine: Dictionary = decks[od.selected]
+		var say := func(t: String): if is_instance_valid(msg): msg.text = t
+		var riv: Array = []
+		var used: Array = []
+		var names := ["Rufo", "Berta", "Tomasa", "Quique", "Nieves", "Lope", "Greta", "Ciro"]
+		names.shuffle()
+		var own: Array = decks.filter(func(d): return d.name != mine.name)
+		own.sort_custom(func(x, y): return absi(Level.measure(x).b - b) < absi(Level.measure(y).b - b))
+		for i in n:
+			var d := {}
+			if oq.selected == 0:
+				say.call("Buscando mazos de bracket %d (%d de %d)..." % [b, i + 1, n])
+				d = await Cards.rival_deck(b, say, used)
+				if not is_instance_valid(go):
+					return
+			if d.is_empty():
+				d = own[i % own.size()] if own.size() > 0 else mine
+			used.append(d.get("file", ""))
+			riv.append({"name": names[i], "deck": d})
+		start_solo(mine, riv, b, [1.6, 1.0, 0.45][os.selected]))
+
+func start_solo(mine: Dictionary, riv: Array, b: int, pace: float) -> void:
+	Net.pace = pace
+	Game.solo(riv, b)
+	Game.set_deck(mine)
+	Game.set_me({"mode": Game.profile.get("mode", "ayudas"), "ready": true})
+	for i in 200:
+		await get_tree().process_frame
+		if Game.others.size() >= riv.size():
+			break
+	Game.start_game()
+
+# ---------------------------------------------------------------- cuentas
+
+## Quién juega. Cada persona tiene sus mazos, su tapete, su reverso y sus partidas.
+func people() -> void:
+	var cc := CenterContainer.new()
+	_swap(cc, "people")
+	var v := _col(34)
+	cc.add_child(v)
+	var all := Game.accounts()
+	var t := UI.label("¿Quién juega?" if all.size() > 0 else "Reuniones Mágicas", 60, UI.TEXT, UI.display)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	if all.is_empty():
+		var s := UI.label("Commander con tus amigos, cada uno desde su casa.", 21, UI.SOFT)
+		s.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(s)
+	var g := HFlowContainer.new()
+	g.alignment = FlowContainer.ALIGNMENT_CENTER
+	g.add_theme_constant_override("h_separation", 26)
+	g.add_theme_constant_override("v_separation", 26)
+	g.custom_minimum_size.x = minf(1080, 206 * (all.size() + 1))
+	v.add_child(g)
+	for a in all:
+		var b := _person(a.name if a.name != "" else "Sin nombre", "1 mazo" if a.decks == 1 else "%d mazos" % a.decks, a.art)
+		b.pressed.connect(func():
+			Game.open_account(a.id)
+			home())
+		b.gui_input.connect(func(e):
+			if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
+				UI.menu(self, [["Borrar esta cuenta", func(): _ask_delete(a)]], get_global_mouse_position()))
+		g.add_child(b)
+	var n := _person("Cuenta nueva", "Solo pide un nombre", "+")
+	n.pressed.connect(func():
+		UI.ask_text(self, "¿Cómo te llamas?", "", "Crear cuenta", func(x: String):
+			x = _clean_name(x)
+			if x != "":
+				Game.create_account(x)
+				Game.profile["lang"] = Lang.now
+				Game.profile.cards = Lang.now
+				Game.save_profile()
+				home()))
+	g.add_child(n)
+	var lo := OptionButton.new()
+	for k in Lang.LIST:
+		lo.add_item(k[1])
+		if k[0] == Lang.now:
+			lo.select(lo.item_count - 1)
+	lo.size_flags_horizontal = SIZE_SHRINK_CENTER
+	lo.item_selected.connect(func(i):
+		Lang.use(Lang.LIST[i][0])
+		people())
+	v.add_child(lo)
+	if all.size() > 0:
+		var h := UI.label("Las cuentas se guardan en este ordenador. Clic derecho para borrar una.", 16, UI.SOFT)
+		h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(h)
+
+func _person(n: String, sub: String, art: String) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(180, 218)
+	b.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	b.add_theme_stylebox_override("hover", UI.box(Color(UI.RAISED, 0.7), 2))
+	b.add_theme_stylebox_override("pressed", UI.box(Color(UI.PANEL, 0.8), 2))
+	var a := Avatar.new(n, art)
+	a.position = Vector2(26, 14)
+	a.size = Vector2(128, 128)
+	b.add_child(a)
+	for k in [[n, 22, UI.TEXT, UI.bold, 152], [sub, 16, UI.SOFT, UI.body, 182]]:
+		var l := UI.label(k[0], k[1], k[2], k[3])
+		l.position = Vector2(4, k[4])
+		l.size = Vector2(172, 28)
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.add_child(l)
+	return b
+
+func _ask_delete(a: Dictionary) -> void:
+	var v := UI.dialog(self, "Borrar la cuenta de " + a.name, 460)
+	v.add_child(UI.label("Se borran sus %d mazos guardados y su tapete.\nNo se puede deshacer." % a.decks, 18, UI.SOFT))
+	v.add_child(UI.button("Borrar la cuenta", func():
+		Game.delete_account(a.id)
+		people()
+		UI.close(v)))
+
+func _gap(h: int) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size.y = h
+	return c
+
+func _deck_list(pick: Callable, tall := 112, over := Callable()) -> Control:
+	var decks := Cards.list_decks()
+	if decks.is_empty():
+		var e := UI.label("Aún no tienes ninguno. Pulsa Añadir mazo y pega el enlace\nde Moxfield o Archidekt.", 20, UI.SOFT)
+		var v0 := _col(40)
+		v0.add_child(e)
+		var c := CenterContainer.new()
+		c.size_flags_vertical = SIZE_EXPAND_FILL
+		v0.size_flags_vertical = SIZE_EXPAND_FILL
+		v0.add_child(c)
+		var im := TextureRect.new()
+		im.texture = UI.back()
+		im.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		im.custom_minimum_size = Vector2(330, 330 * CardView.RATIO)
+		im.material = UI.rounded_shader()
+		c.add_child(im)
+		return v0
+	var box := _col(8)
+	box.size_flags_vertical = SIZE_EXPAND_FILL
+	var q := LineEdit.new()
+	q.placeholder_text = "Buscar por mazo, comandante, carta o dueño"
+	q.clear_button_enabled = true
+	if decks.size() > 3:
+		box.add_child(q)
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(sc)
+	var v := GridContainer.new()
+	v.columns = 2
+	v.add_theme_constant_override("h_separation", 12)
+	v.add_theme_constant_override("v_separation", 12)
+	v.size_flags_horizontal = SIZE_EXPAND_FILL
+	sc.add_child(v)
+	var fill := func(t: String):
+		for c in v.get_children():
+			c.queue_free()
+		var l := Cards.search_decks(t)
+		for d in l:
+			v.add_child(_deck_tile(d[0], pick, d[1], tall, over))
+		if l.is_empty():
+			v.add_child(UI.label("Ningún mazo guardado tiene eso.", 18, UI.SOFT))
+	q.text_changed.connect(fill)
+	fill.call("")
+	return box
+
+func _deck_tile(d: Dictionary, pick: Callable, why: String, tall: int, over: Callable) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(200, tall)
+	b.size_flags_horizontal = SIZE_EXPAND_FILL
+	b.clip_contents = true
+	b.pressed.connect(func(): pick.call(d))
+	for k in ["normal", "hover", "pressed", "focus"]:
+		b.add_theme_stylebox_override(k, UI.box(Color(UI.DEEP, 0.6), 2))
+	var cmd := ""
+	var names: Array = []
+	var n := 0
+	var ci := {}
+	for c in d.cards:
+		n += c.q
+		if c.cmd:
+			if cmd == "":
+				cmd = c.id
+			names.append(Cards.display_name(c.id, c.n))
+			for x in Cards.db.get(c.id, {}).get("ci", []):
+				ci[x] = true
+	var art := TextureRect.new()
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art.mouse_filter = MOUSE_FILTER_IGNORE
+	art.set_anchors_preset(PRESET_FULL_RECT)
+	var sm := ShaderMaterial.new()
+	sm.shader = Tile.shader()
+	sm.set_shader_parameter("deep", UI.DEEP)
+	sm.set_shader_parameter("glow", UI.LIGHT)
+	art.material = sm
+	art.resized.connect(func(): sm.set_shader_parameter("box", art.size))
+	if cmd != "":
+		art.texture = Cards.image(cmd, 0, "art")
+		var up := func(k: String):
+			if k.begins_with(cmd) and k.ends_with("art"):
+				art.texture = Cards.image(cmd, 0, "art")
+		Cards.image_ready.connect(up)
+		art.tree_exiting.connect(func(): if Cards.image_ready.is_connected(up): Cards.image_ready.disconnect(up))
+	b.add_child(art)
+	var line := "%s, bracket %d" % [" y ".join(names) if names.size() > 0 else "Sin comandante", Level.measure(d).b]
+	if n != 100:
+		line += ", %d cartas" % n
+	if d.get("by", "") != "":
+		line += ", de " + d.by
+	var y := -62
+	for k in [[d.name, 22 if tall > 140 else 19, UI.TEXT, UI.bold], [why if why != "" else line, 16 if tall > 140 else 15, UI.LIGHT if why != "" else UI.SOFT.lightened(0.2), UI.body]]:
+		var a := UI.label(k[0], k[1], k[2], k[3])
+		a.anchor_top = 1
+		a.anchor_bottom = 1
+		a.anchor_right = 1
+		a.offset_left = 14
+		a.offset_right = -12
+		a.offset_top = y
+		a.offset_bottom = y + 30
+		a.clip_text = true
+		a.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		b.add_child(a)
+		y += 28
+	var t := Tile.new()
+	t.cols = UI.ci_syms(ci.keys())
+	t.deck = d.name
+	t.home = over.is_valid()
+	t.set_anchors_preset(PRESET_FULL_RECT)
+	b.add_child(t)
+	b.mouse_entered.connect(func():
+		sm.set_shader_parameter("lit", 1.0)
+		if over.is_valid() and cmd != "":
+			over.call(cmd))
+	b.mouse_exited.connect(func(): sm.set_shader_parameter("lit", 0.0))
+	return b
+
+# ---------------------------------------------------------------- mazos
+
+func deck_editor(d: Dictionary, done: Callable) -> void:
+	var v := UI.dialog(self, "Añadir mazo" if d.is_empty() else d.name, 980)
+	if not d.is_empty():
+		_deck_review(v, d, done)
+		return
+	v.add_child(UI.label("Pega el enlace de tu mazo o de tu perfil de Moxfield. También vale Archidekt.", 19, UI.SOFT))
+	var row := _row()
+	v.add_child(row)
+	var link := LineEdit.new()
+	link.placeholder_text = "https://moxfield.com/decks/..."
+	link.size_flags_horizontal = SIZE_EXPAND_FILL
+	link.custom_minimum_size.y = 48
+	row.add_child(link)
+	var b := UI.button("Importar", func(): pass, true)
+	row.add_child(b)
+	var msg := UI.label("", 18, UI.SOFT)
+	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(msg)
+	var es := OptionButton.new()
+	for k in Lang.LIST:
+		es.add_item(k[2])
+		if k[0] == Game.profile.cards:
+			es.select(es.item_count - 1)
+	es.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	es.item_selected.connect(func(i):
+		Game.profile.cards = Lang.LIST[i][0]
+		Game.save_profile())
+	v.add_child(es)
+	var t := TextEdit.new()
+	t.custom_minimum_size = Vector2(980, 330)
+	t.placeholder_text = "Una carta por línea:\n1 Sol Ring\n1 Command Tower\n30 Forest"
+	t.visible = false
+	var alt := UI.button("Prefiero pegar la lista de cartas", func(): pass)
+	alt.pressed.connect(func():
+		t.visible = true
+		alt.visible = false
+		t.grab_focus())
+	v.add_child(alt)
+	v.add_child(t)
+	var fail := func(x: String):
+		msg.text = x
+		msg.add_theme_color_override("font_color", UI.DANGER)
+	var say := func(x: String):
+		if is_instance_valid(msg):
+			msg.text = x
+			msg.add_theme_color_override("font_color", UI.SOFT)
+	var go := func(_x = null):
+		if b.disabled:
+			return
+		var text: String = link.text if link.text.strip_edges() != "" else t.text
+		var k := Cards.link_kind(text)
+		b.disabled = true
+		var res := {}
+		var meta := {}
+		if k[0] == "perfil":
+			say.call("Mirando los mazos de %s..." % k[1])
+			var pr := await Cards.read_profile(k[1])
+			if not is_instance_valid(b):
+				return
+			b.disabled = false
+			if pr.has("error"):
+				fail.call(pr.error)
+				return
+			UI.close(v)
+			_profile_pick(k[1], pr.decks, done)
+			return
+		if k[0] != "":
+			say.call("Leyendo el mazo...")
+			meta = await Cards.read_link(k[0], k[1])
+			res = meta if meta.has("error") else await Cards.resolve_rows(meta.rows, Game.profile.cards, say)
+		else:
+			res = await Cards.resolve(text, Game.profile.cards, say)
+		if not is_instance_valid(b):
+			return
+		b.disabled = false
+		if res.has("error"):
+			fail.call(res.error)
+			return
+		var d2 := _finish(res, meta)
+		UI.close(v)
+		_deck_review(UI.dialog(self, d2.name, 980), d2, done)
+	b.pressed.connect(go)
+	link.text_submitted.connect(go)
+	link.text_changed.connect(func(x: String):
+		if Cards.link_kind(x)[0] != "" and x.length() > 24:
+			go.call())
+	link.grab_focus()
+	var clip := "" if OS.has_environment("MESA_TEST") else DisplayServer.clipboard_get()
+	if Cards.link_kind(clip)[0] != "":
+		link.text = clip.strip_edges()
+		link.select_all()
+		say.call("He puesto el enlace que tenías copiado. Pulsa Importar.")
+
+## Da nombre y comandante a un mazo recién leído.
+func _finish(res: Dictionary, meta: Dictionary) -> Dictionary:
+	var cmds: Array = res.cards.filter(func(c): return c.cmd)
+	if cmds.is_empty():
+		var can: Array = res.cards.filter(func(c): return Cards.can_command(c.id))
+		if can.size() == 1:
+			can[0].cmd = true
+			cmds = can
+	var nm: String = str(meta.get("name", "")).strip_edges()
+	if nm == "":
+		nm = Cards.display_name(cmds[0].id, cmds[0].n) if cmds.size() > 0 else "Mazo nuevo"
+	return {"name": nm.left(60), "by": meta.get("by", ""), "src": meta.get("src", ""), "cards": res.cards, "missing": res.missing, "new": true}
+
+func _profile_pick(user: String, decks: Array, done: Callable) -> void:
+	var v := UI.dialog(self, "Mazos de " + user, 760)
+	v.add_child(UI.label("Quita los que no quieras. Se guardan en tu PC y no vuelves a necesitar la web.", 17, UI.SOFT))
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(760, 420)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	var col := _col(4)
+	sc.add_child(col)
+	var ticks: Array = []
+	for d in decks:
+		var c := CheckBox.new()
+		c.text = d.name
+		c.button_pressed = true
+		col.add_child(c)
+		ticks.append(c)
+	var msg := UI.label("", 18, UI.SOFT)
+	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(msg)
+	var h := _row()
+	v.add_child(h)
+	var b := UI.button("Importar", func(): pass, true)
+	h.add_child(b)
+	h.add_child(UI.button("Marcar o quitar todos", func():
+		var on: bool = not ticks.all(func(c): return c.button_pressed)
+		for c in ticks:
+			c.button_pressed = on))
+	b.pressed.connect(func():
+		b.disabled = true
+		var n := 0
+		var bad: Array = []
+		var pick: Array = []
+		for i in decks.size():
+			if ticks[i].button_pressed:
+				pick.append(decks[i])
+		for i in pick.size():
+			if not is_instance_valid(msg):
+				return
+			msg.text = "%d de %d: %s" % [i + 1, pick.size(), pick[i].name]
+			var meta := await Cards.read_link("moxfield", pick[i].id)
+			var res: Dictionary = meta if meta.has("error") else await Cards.resolve_rows(meta.rows, Game.profile.cards, func(_x): pass)
+			if res.has("error"):
+				bad.append(pick[i].name)
+				if n == 0 and bad.size() >= 2:
+					if is_instance_valid(msg):
+						msg.text = res.error
+						b.disabled = false
+					return
+			else:
+				var d := _finish(res, meta)
+				_store(d)
+				n += 1
+			await get_tree().create_timer(1.0).timeout
+		if is_instance_valid(v):
+			UI.close(v)
+			done.call({})
+			var w := UI.dialog(self, "%d mazos guardados" % n if n != 1 else "Un mazo guardado", 520)
+			w.add_child(UI.label("No se han podido leer: " + ", ".join(bad) if bad.size() > 0 else "Las imágenes se siguen descargando mientras tengas el juego abierto.", 17, UI.SOFT)))
+
+func _store(d: Dictionary) -> Dictionary:
+	var nd := {"name": d.name, "by": d.get("by", ""), "src": d.get("src", ""), "cards": d.cards}
+	for k in ["groups", "bracket"]:
+		if d.has(k):
+			nd[k] = d[k]
+	# mismo enlace: se actualiza; otro mazo con igual nombre: no se pisa
+	for o in Cards.list_decks():
+		if nd.src != "" and o.get("src", "") == nd.src and o.name != nd.name:
+			DirAccess.remove_absolute(Cards.deck_path(o.name))
+		elif o.name == nd.name and o.get("src", "") != nd.src and d.get("new", false):
+			nd.name += " (2)"
+	Cards.save_deck(nd)
+	Cards.preload_deck(nd.cards)
+	return nd
+
+func _offered(from: String, d: Dictionary) -> void:
+	for c in d.cards:
+		if not c is Dictionary or not c.has_all(["id", "n", "q", "cmd"]):
+			return
+		c.q = int(c.q)
+		Cards.get_card(c.id)
+	var v := UI.dialog(self, "%s te pasa un mazo" % Game.pname(from), 460)
+	v.add_child(UI.label(str(d.name), 22, UI.TEXT, UI.bold))
+	var h := _row()
+	v.add_child(h)
+	h.add_child(UI.button("Guardarlo", func():
+		UI.close(v)
+		if d.get("by", "") == "":
+			d["by"] = Game.pname(from)
+		d["new"] = true
+		_store(d)
+		if kind == "lobby":
+			lobby()
+		elif kind == "home":
+			home(), true))
+	h.add_child(UI.button("No, gracias", func(): UI.close(v)))
+
+func _deck_review(v: VBoxContainer, d: Dictionary, done: Callable) -> void:
+	var miss: Array = d.get("missing", [])
+	if miss.size() > 0:
+		var l := UI.label("No he encontrado: " + ", ".join(miss), 17, UI.DANGER)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(l)
+	var warn := UI.label("", 17, UI.LIGHT)
+	warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(warn)
+	var lv := UI.label("", 17, UI.TEXT)
+	lv.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lv.custom_minimum_size.x = 980
+	var lh := _row()
+	v.add_child(lh)
+	var lt := UI.label("", 24, UI.LIGHT, UI.display)
+	lt.size_flags_horizontal = SIZE_EXPAND_FILL
+	lh.add_child(lt)
+	var lo := OptionButton.new()
+	lo.add_item("Bracket calculado")
+	for i in range(1, 6):
+		lo.add_item("Ponerlo en %d, %s" % [i, Level.NAMES[i]])
+	lo.select(int(d.get("bracket", 0)))
+	lh.add_child(lo)
+	v.add_child(lv)
+	var weigh := func():
+		var m := Level.measure(d)
+		lt.text = Level.title(m.b) + (" (puesto por ti; calculado %d)" % m.est if m.set else "")
+		lv.text = "\n".join(m.why) + "\n" + Level.stats_line(m)
+	lo.item_selected.connect(func(i):
+		d["bracket"] = i
+		weigh.call())
+	v.add_child(UI.label("Pulsa una criatura legendaria para marcarla o quitarla como comandante.", 17, UI.SOFT))
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(980, 340)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	var g := GridContainer.new()
+	g.columns = 8
+	g.add_theme_constant_override("h_separation", 8)
+	g.add_theme_constant_override("v_separation", 8)
+	sc.add_child(g)
+	var fill := func():
+		weigh.call()
+		var w := Cards.check(d.cards)
+		warn.text = "\n".join(w) if w.size() > 0 else "Mazo correcto: 100 cartas y todo en sus colores."
+		warn.add_theme_color_override("font_color", UI.LIGHT if w.size() > 0 else UI.MANA["G"].lightened(0.2))
+		for c in g.get_children():
+			c.queue_free()
+		var l: Array = d.cards.duplicate()
+		l.sort_custom(func(a, b):
+			var ka := (0 if a.cmd else (1 if Cards.can_command(a.id) else 2))
+			var kb := (0 if b.cmd else (1 if Cards.can_command(b.id) else 2))
+			return ka < kb if ka != kb else a.n < b.n)
+		for c in l:
+			var o := Button.new()
+			o.flat = true
+			o.custom_minimum_size = Vector2(112, 112 * CardView.RATIO)
+			var cv := CardView.new()
+			cv.mouse_filter = MOUSE_FILTER_IGNORE
+			o.add_child(cv)
+			g.add_child(o)
+			cv.selected = c.cmd
+			cv.setup({"s": c.id, "n": c.n}, "", "deck")
+			cv.place(Vector2.ZERO, o.custom_minimum_size, 0, false)
+			o.tooltip_text = Cards.display_name(c.id, c.n) + (" (comandante)" if c.cmd else "")
+			if c.q > 1:
+				var q := UI.label("x%d" % c.q, 20, UI.TEXT, UI.bold)
+				q.add_theme_stylebox_override("normal", UI.box(UI.TABLE.darkened(0.3), 4, 6))
+				q.position = Vector2(6, 112 * CardView.RATIO - 38)
+				o.add_child(q)
+			if Cards.can_command(c.id) or c.cmd:
+				o.pressed.connect(func():
+					c.cmd = not c.cmd
+					v.get_meta("fill").call())
+	v.set_meta("fill", fill)
+	fill.call()
+	var h := _row()
+	v.add_child(h)
+	h.add_child(UI.button("Editar las cartas", func():
+		UI.close(v)
+		brew(d)))
+	h.add_child(UI.button("Guardar mazo", func():
+		var nd := _store(d)
+		UI.close(v)
+		done.call(nd), true))
+	if not d.get("new", false):
+		if d.get("src", "") != "":
+			h.add_child(UI.button("Actualizar desde la web", func():
+				var k := Cards.link_kind(d.src)
+				warn.text = "Leyendo el mazo..."
+				var meta := await Cards.read_link(k[0], k[1])
+				var res: Dictionary = meta if meta.has("error") else await Cards.resolve_rows(meta.rows, Game.profile.cards, func(_x): pass)
+				if not is_instance_valid(warn):
+					return
+				if res.has("error"):
+					warn.text = res.error
+					warn.add_theme_color_override("font_color", UI.DANGER)
+					return
+				var nd := _finish(res, meta)
+				nd.new = false
+				_store(nd)
+				d.cards = nd.cards
+				fill.call()))
+		h.add_child(UI.button("Borrar mazo", func():
+			DirAccess.remove_absolute(Cards.deck_path(d.name))
+			UI.close(v)
+			done.call({})))
+
+# ---------------------------------------------------------------- sala
+
+func lobby() -> void:
+	joined_at = Game.now()
+	var m := _margin(36)
+	_swap(m, "lobby")
+	var h := _row(40)
+	m.add_child(h)
+	var seats := Seats.new()
+	seats.size_flags_horizontal = SIZE_EXPAND_FILL
+	h.add_child(seats)
+	var r := _col(10)
+	r.custom_minimum_size.x = 600
+	h.add_child(r)
+	var top := _row()
+	r.add_child(top)
+	top.add_child(UI.button("Copiar código", func(): DisplayServer.clipboard_set(Net.pretty_code(Net.room))))
+	var st := UI.label("", 17, UI.SOFT)
+	st.size_flags_horizontal = SIZE_EXPAND_FILL
+	st.clip_text = true
+	top.add_child(st)
+	top.add_child(UI.button("Salir de la sala", func():
+		Game.leave_room()
+		home()))
+	r.add_child(UI.label("¿Cómo quieres jugar?", 26, UI.TEXT, UI.display))
+	var modes := _row()
+	r.add_child(modes)
+	var mb := {}
+	for k in [["ayudas", "Mesa con avisos", "Igual que la manual, pero si se te pasa\nun trigger, esa carta lleva un ! amarillo\ndurante el turno. Solo lo ves tú."], ["manual", "Mesa manual", "Nada pasa solo: giras, robas y\nllevas las cuentas tú, como en\nuna mesa de verdad."]]:
+		var b := Button.new()
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 128
+		var a := UI.label(k[1], 21, UI.TEXT, UI.bold)
+		a.position = Vector2(16, 10)
+		b.add_child(a)
+		var e := UI.label(k[2], 16, UI.SOFT)
+		e.position = Vector2(16, 42)
+		b.add_child(e)
+		b.pressed.connect(func():
+			Game.profile["mode"] = k[0]
+			Game.save_profile()
+			Game.set_me({"mode": k[0]}))
+		modes.add_child(b)
+		mb[k[0]] = [b, a, e]
+	r.add_child(UI.label("Cada uno elige la suya, y se puede cambiar durante la partida.", 16, UI.SOFT))
+	var dh := _row()
+	r.add_child(dh)
+	var dt := UI.label("¿Con qué mazo?", 26, UI.TEXT, UI.display)
+	dt.size_flags_horizontal = SIZE_EXPAND_FILL
+	dh.add_child(dt)
+	var use := func(d: Dictionary):
+		if d.has("cards"):
+			Game.set_deck(d)
+		lobby()
+	dh.add_child(UI.button("Pasar un mazo", func():
+		var it: Array = []
+		for d in Cards.list_decks().slice(0, 40):
+			it.append([d.name, func(): Game.share_deck(d)])
+		if it.is_empty():
+			it.append(["No tienes mazos guardados", Callable()])
+		UI.menu(self, it, get_global_mouse_position())))
+	dh.add_child(UI.button("Añadir mazo", func(): deck_editor({}, use)))
+	var decks := _deck_list(func(d):
+		Game.set_me({"ready": false})
+		Game.set_deck(d)
+		get_tree().call_group("mazo", "queue_redraw"))
+	decks.size_flags_vertical = SIZE_EXPAND_FILL
+	r.add_child(decks)
+	var ready := UI.button("Estoy listo", func(): Game.set_me({"ready": not Game.me.ready}), true)
+	ready.custom_minimum_size.y = 48
+	r.add_child(ready)
+	var start := UI.button("Empezar la partida", Game.start_game, true)
+	start.custom_minimum_size.y = 52
+	r.add_child(start)
+	var why := UI.label("", 16, UI.SOFT)
+	why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	r.add_child(why)
+	var chosen: String = Game.profile.get("mode", "")
+	if Game.me.gid == "" and Game.me.mode != chosen:
+		Game.me.mode = chosen
+	var upd := func():
+		if not is_instance_valid(st) or Net.room == "":
+			return
+		var on := Net.online()
+		st.text = "Conectado" if on > 0 else "Conectando..."
+		if on == 0 and Game.now() - joined_at > 15:
+			st.text = "Sin conexión. ¿Tienes internet?"
+		for k in mb:
+			var s: bool = Game.me.mode == k
+			mb[k][0].add_theme_stylebox_override("normal", UI.box(UI.RAISED if s else Color(UI.PANEL, 0.85), 2, 16, 2 if s else 1, UI.LIGHT if s else Color(UI.LINE, 0.6)))
+			mb[k][0].add_theme_stylebox_override("hover", UI.box(UI.RAISED, 2, 16, 2 if s else 1, UI.LIGHT if s else UI.LINE))
+		dt.text = "Mazo: " + Game.me.deck if Game.me.deck != "" else "¿Con qué mazo?"
+		ready.disabled = Game.me.deck == "" or Game.me.mode == ""
+		ready.text = "Aún no estoy listo" if Game.me.ready else "Estoy listo"
+		var ps: Array = Game.players().filter(func(p): return Game.online(p))
+		var wait: Array = ps.filter(func(p): return not Game.state(p).get("ready", false)).map(func(p): return "ti" if p == Game.pid else Game.pname(p))
+		start.visible = Game.is_host() and not Game.table.on
+		start.disabled = wait.size() > 0 or on == 0
+		if Game.me.mode == "":
+			why.text = "Elige cómo quieres jugar."
+		elif Game.me.deck == "":
+			why.text = "Elige un mazo."
+		elif Game.table.on:
+			why.text = "La partida ya ha empezado. Pulsa Estoy listo para sentarte."
+		elif wait.size() > 0:
+			why.text = "Esperando a " + ", ".join(wait) + "."
+		elif not Game.is_host():
+			why.text = "Todo listo. Empieza %s cuando quiera." % Game.pname(Game.table.host)
+		elif ps.size() == 1:
+			why.text = "Estás solo. Puedes empezar para probar el mazo, o esperar a tus amigos."
+		else:
+			why.text = ""
+		if ps.size() == 1 and Game.table.host != Game.pid and Game.now() - joined_at > 8:
+			why.text = "En esta sala no hay nadie. Comprueba el código o espera a que entren."
+	var tm := Timer.new()
+	tm.wait_time = 0.3
+	tm.autostart = true
+	tm.timeout.connect(upd)
+	m.add_child(tm)
+	upd.call()

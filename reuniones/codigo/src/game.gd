@@ -1,0 +1,1360 @@
+extends Node
+## Estado de la partida. Cada jugador es dueño de lo suyo (mazo, mano, mesa) y
+## envía a los demás solo lo que deben ver. La mano y la biblioteca no salen nunca
+## del ordenador de su dueño, salvo que las enseñe.
+
+signal changed(pid: String)
+signal table_changed
+signal logged(line: Dictionary)
+signal notice(text: String)
+signal my_turn
+signal arrow(data: Dictionary)
+signal revealed(data: Dictionary)
+signal glow(from: String, uid: String)
+signal deck_offered(from: String, deck: Dictionary)
+signal game_started
+signal asked(from: String, e: Dictionary)
+
+const PHASES := ["Enderezar", "Mantenimiento", "Robar", "Principal 1", "Combate", "Principal 2", "Final"]
+const ZONES := {"lib": "la biblioteca", "hand": "la mano", "bf": "el campo de batalla", "gy": "el cementerio", "ex": "el exilio", "cmd": "la zona de mando"}
+
+var pid := ""
+var profile := {"name": "", "cards": "es", "lang": "", "volume": true}
+var me := {}
+var others := {}          # pid -> estado público
+var last_seen := {}       # pid -> segundos
+var table := {}
+var log_lines: Array = []
+
+var sid := ""
+var ev_n := 0
+var ev_log: Array = []
+var rx := {}              # pid -> {sid, n, buf}
+var seq := 0
+var undo_stack: Array = []
+var last_mv := 4          # valor de maná de lo último que lanzaste
+var uid_n := 0
+
+var _send := false
+var _send_at := 0.0
+var _save := false
+var _hb := 0.0
+var _last_turn := ""
+var _late := {}
+var _asked := {}
+
+func _ready() -> void:
+	W = Watch
+	randomize()
+	DirAccess.make_dir_recursive_absolute("user://cuentas")
+	defaults = profile.duplicate(true)
+	# lo que había antes de las cuentas pasa a ser la primera
+	if FileAccess.file_exists("user://perfil.json"):
+		var id := new_id()
+		var to := "user://cuentas/%s/" % id
+		DirAccess.make_dir_recursive_absolute(to)
+		for d in ["mazos", "salas"]:
+			if DirAccess.dir_exists_absolute("user://" + d):
+				DirAccess.rename_absolute("user://" + d, to + d)
+		DirAccess.rename_absolute("user://perfil.json", to + "perfil.json")
+		_set_last(id)
+	var last := FileAccess.get_file_as_string("user://cuenta.txt") if FileAccess.file_exists("user://cuenta.txt") else ""
+	var all := accounts()
+	if all.any(func(x): return x.id == last):
+		open_account(last)
+	elif all.size() > 0:
+		open_account(all[0].id)
+	else:
+		pid = "p0"
+	Net.message.connect(_on_msg)
+	Cards.cards_failed.connect(func(ids):
+		if _room() != "":
+			_tx({"k": "cq", "ids": ids}))
+	_blank()
+
+var defaults := {}
+var account := ""
+
+func new_id() -> String:
+	return Crypto.new().generate_random_bytes(5).hex_encode()
+
+func _set_last(id: String) -> void:
+	FileAccess.open("user://cuenta.txt", FileAccess.WRITE).store_string(id)
+
+## Personas que juegan en este ordenador.
+func accounts() -> Array:
+	var o: Array = []
+	for d in DirAccess.get_directories_at("user://cuentas"):
+		var j = _read("user://cuentas/%s/perfil.json" % d)
+		if j is Dictionary:
+			o.append({"id": d, "name": j.get("name", ""), "art": j.get("art", ""), "decks": DirAccess.get_files_at("user://cuentas/%s/mazos" % d).size()})
+	o.sort_custom(func(a, b): return a.name.naturalnocasecmp_to(b.name) < 0)
+	return o
+
+func open_account(id: String) -> void:
+	account = id
+	Cards.base = "user://cuentas/%s/" % id
+	for d in ["mazos", "salas"]:
+		DirAccess.make_dir_recursive_absolute(Cards.base + d)
+	profile = defaults.duplicate(true)
+	var j = _read(Cards.base + "perfil.json")
+	if j is Dictionary:
+		profile.merge(j, true)
+	if profile.has("es"):
+		profile["cards"] = "es" if profile.es else "en"
+		profile.erase("es")
+	if not profile.has("pid"):
+		profile["pid"] = "p" + new_id()
+		save_profile()
+	pid = profile.pid
+	_set_last(id)
+	_blank()
+
+func create_account(n: String) -> void:
+	var id := new_id()
+	open_account(id)
+	profile.name = n
+	save_profile()
+	_blank()
+
+func delete_account(id: String) -> void:
+	var p := "user://cuentas/%s" % id
+	for d in ["mazos", "salas", ""]:
+		var q := p.path_join(d) if d != "" else p
+		for f in DirAccess.get_files_at(q):
+			DirAccess.remove_absolute(q.path_join(f))
+		DirAccess.remove_absolute(q)
+	if account == id:
+		account = ""
+
+func _read(p: String):
+	if FileAccess.file_exists(p):
+		return JSON.parse_string(FileAccess.get_file_as_string(p))
+	return null
+
+func save_profile() -> void:
+	if account == "":
+		return
+	var f := FileAccess.open(Cards.base + "perfil.json", FileAccess.WRITE)
+	f.store_string(JSON.stringify(profile))
+
+# La IA usa este mismo código con otra salida de mensajes y sin vigilante de triggers.
+var W: Object
+func _tx(m: Dictionary) -> void:
+	Net.send(m)
+func _room() -> String:
+	return Net.room
+func _up() -> int:
+	return Net.online()
+
+func now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+func _blank() -> void:
+	_ld = 0
+	me = {"pid": pid, "name": profile.name, "mode": "ayudas", "ready": false, "deck": "", "ci": [], "art": "",
+		"gid": "", "life": 40, "poison": 0, "energy": 0, "exp": 0, "monarch": false, "dead": false, "cd": {}, "tax": {}, "show": false,
+		"mat": profile.get("mat", ""), "back": profile.get("back", ""),
+		"zones": {"lib": [], "hand": [], "bf": [], "gy": [], "ex": [], "cmd": []}}
+	table = {"v": 0, "by": "", "host": "", "on": false, "gid": "", "order": [], "active": "", "phase": 0, "turn": 0}
+	others = {}
+	last_seen = {}
+	log_lines = []
+	rx = {}
+	ev_n = 0
+	ev_log = []
+	undo_stack = []
+	_last_turn = ""
+	_asked = {}
+	_late = {}
+	sid = Crypto.new().generate_random_bytes(4).hex_encode()
+
+## Elige tapete o reverso y lo guarda en el perfil. what: "mat" o "back".
+func set_look(what: String, url: String) -> void:
+	profile[what] = url
+	var l: Array = profile.get(what + "s", [])
+	if url != "" and not l.has(url):
+		l.push_front(url)
+	profile[what + "s"] = l
+	save_profile()
+	me[what] = url
+	if _room() != "":
+		_commit()
+	changed.emit(pid)
+
+func forget_look(what: String, url: String) -> void:
+	profile[what + "s"] = profile.get(what + "s", []).filter(func(u): return u != url)
+	save_profile()
+	if profile.get(what, "") == url:
+		set_look(what, "")
+
+# ---------------------------------------------------------------- salas
+
+func create_room() -> void:
+	var code := Net.new_code()
+	_blank()
+	table.v = 1
+	table.by = pid
+	table.host = pid
+	Net.join(code, pid)
+	W.reset()
+	_commit()
+
+## Mesa sin internet, contra la IA.
+func solo(rivals: Array, bracket: int) -> void:
+	_blank()
+	table.v = 1
+	table.by = pid
+	table.host = pid
+	table["bracket"] = bracket
+	Net.start_local(pid)
+	W.reset()
+	for r in rivals:
+		var b: Node = load("res://src/bot.gd").new()
+		b.setup(r, bracket)
+		Net.add_peer(b)
+	_commit()
+
+func is_bot(p: String) -> bool:
+	return Net.peers.has(p)
+
+## Le pide algo a otro jugador (a la IA, que obedece sola).
+func tell(to: String, d: Dictionary, kind := "do") -> void:
+	event({"t": kind, "to": to}.merged(d))
+
+## Cumple lo que pide una carta de otro.
+func obey(e: Dictionary) -> void:
+	var mine := func(l: Array): return l.filter(func(u): return not find(u).is_empty() and find(u)[0] == "bf")
+	match str(e.get("act", "")):
+		"gy", "ex", "hand", "lib":
+			var l: Array = mine.call(e.u)
+			if l.size() > 0:
+				move(l, e.act)
+		"tap":
+			var l: Array = mine.call(e.u)
+			if l.size() > 0:
+				edit(l, func(c): c.t = not c.t)
+		"count":
+			counter(mine.call(e.u), str(e.kind), int(e.n))
+		"take":
+			for u in mine.call(e.u):
+				give(u, e.who)
+		"life":
+			set_life(int(me.life) + int(e.n))
+		"cmd":
+			commander_damage(str(e.u), int(e.n))
+		"draw":
+			draw_cards(int(e.n))
+		"mill":
+			top_to(int(e.n), "gy")
+		"discard":
+			for i in mini(int(e.n), me.zones.hand.size()):
+				move([me.zones.hand.pick_random().u], "gy")
+		"sac":
+			var l: Array = me.zones.bf.filter(is_creature)
+			l.sort_custom(func(a, b): return Combat.worth(a) < Combat.worth(b))
+			if l.size() > 0:
+				move([l[0].u], "gy", {"sac": true})
+		"wipe":
+			var l: Array = me.zones.bf.filter(func(c): return (is_creature(c) or e.get("all", false) and default_row(c) != 2) and (e.get("to_ex", false) or not Combat.has(c, "indestructible")))
+			if l.size() > 0:
+				move(l.map(func(c): return c.u), "ex" if e.get("to_ex", false) else "gy")
+
+func join_room(code: String) -> void:
+	_blank()
+	var j = _read(Cards.base + "salas/%s.json" % code)
+	if j is Dictionary and j.has("me"):
+		me = j.me
+		me.name = profile.name
+		me["mat"] = profile.get("mat", "")
+		me["back"] = profile.get("back", "")
+		table = j.table
+		sid = j.sid
+		ev_n = int(j.ev_n)
+		ev_log = j.ev_log
+		rx = j.rx
+		uid_n = int(j.uid_n)
+		log_lines = j.get("log", [])
+		_last_turn = _turn_key()
+	Net.join(code, pid)
+	W.reset()
+	_commit()
+
+func leave_room() -> void:
+	if _room() != "":
+		_flush()
+		_tx({"k": "bye"})
+		Net.leave()
+	_blank()
+
+func saved_rooms() -> Array:
+	var o: Array = []
+	for f in DirAccess.get_files_at(Cards.base + "salas"):
+		var p := Cards.base + "salas/" + f
+		if Time.get_unix_time_from_system() - FileAccess.get_modified_time(p) < 86400 * 3:
+			var j = _read(p)
+			if j is Dictionary and j.get("table", {}).get("on", false):
+				var names: Array = j.get("names", [])
+				o.append({"code": f.get_basename(), "names": names, "t": FileAccess.get_modified_time(p)})
+	o.sort_custom(func(a, b): return a.t > b.t)
+	return o.slice(0, 3)
+
+func _write_save() -> void:
+	if _room() == "" or Net.local:
+		return
+	var names: Array = []
+	for p in others:
+		names.append(others[p].name)
+	var f := FileAccess.open(Cards.base + "salas/%s.json" % _room(), FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"me": me, "table": table, "sid": sid, "ev_n": ev_n, "ev_log": ev_log, "rx": rx, "uid_n": uid_n, "names": names, "log": log_lines.slice(-60)}))
+
+func _process(_d: float) -> void:
+	if _room() == "":
+		return
+	var t := now()
+	if _send and t >= _send_at and _up() > 0:
+		_flush()
+	if t - _hb > 2.5 and _up() > 0:
+		_hb = t
+		_tx({"k": "hb", "q": seq, "ver": [Boot.CODE, Boot.VERSION], "tv": [table.v, table.by], "en": ev_n, "sid": sid})
+		if _save:
+			_save = false
+			_write_save()
+
+func _flush() -> void:
+	_send = false
+	_send_at = now() + 0.15
+	_tx({"k": "st", "q": seq, "s": public_state(), "tb": table, "en": ev_n, "sid": sid})
+
+func _commit() -> void:
+	seq = maxi(seq + 1, int(Time.get_unix_time_from_system() * 1000))
+	_send = true
+	_save = true
+	changed.emit(pid)
+
+func _notification(w: int) -> void:
+	if w == NOTIFICATION_WM_CLOSE_REQUEST and _room() != "":
+		_write_save()
+		_flush()
+		_tx({"k": "bye"})
+
+func public_state() -> Dictionary:
+	var s := me.duplicate(true)
+	s["n_lib"] = me.zones.lib.size()
+	s["n_hand"] = me.zones.hand.size()
+	s.zones.erase("lib")
+	if not me.show:
+		s.zones.erase("hand")
+	for z in ["bf", "ex"]:
+		for c in s.zones[z]:
+			if c.get("fd", false):
+				c.s = ""
+				c.n = ""
+				c.erase("x")
+	return s
+
+func online(p: String) -> bool:
+	return p == pid or now() - last_seen.get(p, -99.0) < 16.0
+
+func state(p: String) -> Dictionary:
+	return me if p == pid else others.get(p, {})
+
+func pname(p: String) -> String:
+	return str(state(p).get("name", "?"))
+
+func players() -> Array:
+	var o: Array = [pid]
+	for p in others:
+		o.append(p)
+	o.sort()
+	return o
+
+func is_host() -> bool:
+	if table.host == pid:
+		return true
+	if online(table.host):
+		return false
+	for p in players():
+		if online(p):
+			return p == pid
+	return true
+
+func in_game() -> bool:
+	return table.on and me.gid == table.gid
+
+## Avisa a todos (y al vigilante de triggers propio) de algo que ha pasado en la mesa.
+func sig(e: Dictionary) -> void:
+	if e.e == "cast" and e.cards.size() > 0:
+		last_mv = int(Cards.db.get(e.cards[-1].s, {}).get("cmc", 0))
+	var pub := e.duplicate(true)
+	for c in pub.get("cards", []):
+		if c.get("fd", false):
+			c.s = ""
+			c.n = ""
+	event({"t": "sig", "s": pub})
+	W.happened(pid, e)
+
+## Acción propia que solo sirve para saber que un trigger ya está hecho.
+func act(k: String, n := 1) -> void:
+	W.happened(pid, {"e": "act", "k": k, "n": n})
+
+func _pub(c: Dictionary) -> Dictionary:
+	var k := _clean(c)
+	for f in ["f", "fd", "a"]:
+		if c.has(f):
+			k[f] = c[f]
+	return k
+
+# ---------------------------------------------------------------- red
+
+func event(e: Dictionary) -> void:
+	ev_n += 1
+	var m := {"k": "ev", "n": ev_n, "sid": sid, "e": e}
+	ev_log.append(m.duplicate(true))
+	if ev_log.size() > 250:
+		ev_log.pop_front()
+	_save = true
+	_tx(m)
+
+func _on_msg(from: String, m: Dictionary) -> void:
+	var fresh := not last_seen.has(from)
+	last_seen[from] = now()
+	if m.has("sid") and (not rx.has(from) or rx[from].sid != m.sid):
+		var base := int(m.get("en", int(m.get("n", 1)) - 1))
+		rx[from] = {"sid": m.sid, "n": base}
+	match m.k:
+		"cq":
+			var l: Array = []
+			for i in m.ids.slice(0, 40):
+				if Cards.db.has(i):
+					l.append(Cards.db[i])
+			if l.size() > 0:
+				_tx({"k": "cr", "to": from, "c": l})
+		"cr":
+			if m.to == pid:
+				for c in m.c:
+					if c is Dictionary:
+						Cards.add_raw(c)
+		"bye":
+			last_seen[from] = -99.0
+			table_changed.emit()
+		"rq":
+			if m.to != pid:
+				return
+			if m.has("from"):
+				for e in ev_log:
+					if int(e.n) >= int(m.from):
+						_tx(e.duplicate(true))
+			else:
+				_send = true
+		"uq", "ud":
+			if self == Game:
+				Boot.on_msg(from, m)
+		"hb":
+			if self == Game and m.get("ver") is Array:
+				Boot.seen(from, int(m.ver[0]), str(m.ver[1]))
+			if not others.has(from) or int(m.q) > int(others[from].get("_q", 0)):
+				_ask(from)
+			if int(m.tv[0]) > int(table.v) or (int(m.tv[0]) == int(table.v) and m.tv[1] > table.by):
+				_ask(from)
+			_gap(from, int(m.en))
+		"st":
+			if not others.has(from) or int(m.q) > int(others[from].get("_q", 0)):
+				var is_new := not others.has(from)
+				var s: Dictionary = m.s
+				s["_q"] = m.q
+				others[from] = s
+				if is_new:
+					_send = true
+					table_changed.emit()
+				changed.emit(from)
+				_admit(from)
+			_merge_table(m.tb)
+			_gap(from, int(m.en))
+		"ev":
+			var r: Dictionary = rx[from]
+			var n := int(m.n)
+			if n == int(r.n) + 1:
+				r.n = n
+				_save = true
+				_event(from, m.e)
+				# los que llegaron antes de tiempo, ahora en su orden
+				var wait: Dictionary = _late.get(r.sid, {})
+				while wait.has(int(r.n) + 1):
+					var e = wait[int(r.n) + 1]
+					r.n = int(r.n) + 1
+					wait.erase(int(r.n))
+					_event(from, e)
+			elif n > int(r.n):
+				if not _late.has(r.sid):
+					_late[r.sid] = {}
+				if _late[r.sid].size() < 500:
+					_late[r.sid][n] = m.e
+				_gap(from, n)
+	if fresh:
+		_send = true
+		table_changed.emit()
+
+func _ask(p: String) -> void:
+	if now() - _asked.get(p, -9.0) > 1.5:
+		_asked[p] = now()
+		_tx({"k": "rq", "to": p})
+
+func _gap(p: String, en: int) -> void:
+	var r: Dictionary = rx[p]
+	if en > int(r.n) and now() - _asked.get(p + "e", -9.0) > 1.0:
+		_asked[p + "e"] = now()
+		_tx({"k": "rq", "to": p, "from": int(r.n) + 1})
+
+func _merge_table(t: Dictionary) -> void:
+	if int(t.v) > int(table.v) or (int(t.v) == int(table.v) and str(t.by) > str(table.by)):
+		table = t
+		_save = true
+		_table_moved()
+
+func set_table(d: Dictionary) -> void:
+	table.merge(d, true)
+	table.v = int(table.v) + 1
+	table.by = pid
+	_commit()
+	_table_moved()
+
+func _turn_key() -> String:
+	return "%s/%d/%s" % [table.gid, int(table.turn), table.active]
+
+func _table_moved() -> void:
+	if table.on and me.ready and me.gid != table.gid:
+		_deal()
+	var k := _turn_key()
+	if table.on and k != _last_turn:
+		_last_turn = k
+		if me.zones.bf.any(func(c): return c.has("tp") or c.has("tk")):
+			for c in me.zones.bf:
+				c.erase("tp")
+				c.erase("tk")
+			_commit()
+		if table.active == pid and me.gid == table.gid and int(table.turn) > 0:
+			undo_stack.clear()
+			my_turn.emit()
+	W.table_moved()
+	table_changed.emit()
+
+func _admit(p: String) -> void:
+	if table.on and is_host() and others[p].gid == table.gid and not table.order.has(p):
+		set_table({"order": table.order + [p]})
+
+func _event(from: String, e: Dictionary) -> void:
+	match e.t:
+		"log", "chat":
+			_add_line({"p": from, "x": e.x, "chat": e.t == "chat"})
+		"sig":
+			var q: Dictionary = e.s
+			for c in q.get("cards", []):
+				if c.get("fd", false):
+					c.s = ""
+				else:
+					Cards.get_card(c.s)
+			W.happened(from, q)
+		"glow":
+			glow.emit(from, str(e.u))
+		"deck":
+			if e.d is Dictionary and e.d.get("cards") is Array and e.d.cards.size() < 300:
+				deck_offered.emit(from, e.d)
+		"arrow":
+			arrow.emit(e)
+		"ask", "do", "done":
+			if e.to == pid:
+				asked.emit(from, e)
+		"reveal":
+			if e.get("to", pid) == pid:
+				e["from"] = from
+				revealed.emit(e)
+		"give":
+			if e.to == pid and e.gid == me.gid:
+				var c: Dictionary = e.card
+				c.erase("a")
+				c.erase("px")
+				c.erase("py")
+				c.erase("atk")
+				undo_stack.clear()
+				me.zones.bf.append(c)
+				_commit()
+		"ret":
+			if e.to == pid and e.gid == me.gid:
+				var c := _clean(e.card)
+				var z: String = e.zone
+				undo_stack.clear()
+				if e.get("bottom", false) or z != "lib":
+					me.zones[z].append(c)
+				else:
+					me.zones[z].push_front(c)
+				_commit()
+
+func _add_line(l: Dictionary) -> void:
+	log_lines.append(l)
+	if log_lines.size() > 400:
+		log_lines.pop_front()
+	logged.emit(l)
+
+func say(text: String, chat := false) -> void:
+	if not chat:
+		text = text.replace(" a el ", " al ").replace(" de el ", " del ")
+	event({"t": "chat" if chat else "log", "x": text})
+	_add_line({"p": pid, "x": text, "chat": chat})
+
+# ---------------------------------------------------------------- preparación
+
+func _uid() -> String:
+	return Crypto.new().generate_random_bytes(6).hex_encode()
+
+var deck := {}
+
+func set_deck(d: Dictionary) -> void:
+	deck = d
+	me.deck = d.name
+	me["list"] = []
+	var ci := {}
+	me.art = ""
+	for c in d.cards:
+		if c.cmd:
+			if me.art == "":
+				me.art = c.id
+			for x in Cards.db.get(c.id, {}).get("ci", []):
+				ci[x] = true
+	me.ci = ci.keys()
+	profile["art"] = me.art
+	profile["last"] = d.name
+	save_profile()
+	_commit()
+
+func set_me(d: Dictionary) -> void:
+	me.merge(d, true)
+	_commit()
+	if table.on and me.ready and me.gid != table.gid:
+		_table_moved()
+
+func start_game() -> void:
+	var order: Array = []
+	for p in players():
+		if online(p) and state(p).get("ready", false):
+			order.append(p)
+	order.shuffle()
+	set_table({"on": true, "gid": Crypto.new().generate_random_bytes(4).hex_encode(), "order": order, "active": order[0], "phase": 0, "turn": 1})
+	say("empieza la partida. Sale %s." % pname(order[0]))
+
+func new_game() -> void:
+	set_table({"on": false, "order": [], "active": "", "turn": 0, "phase": 0})
+	say("lleva la mesa de vuelta a la sala para otra partida.")
+
+func _deal() -> void:
+	if deck.is_empty():
+		for d in Cards.list_decks():
+			if d.name == me.deck:
+				deck = d
+	if deck.is_empty():
+		return
+	var keep := {"mode": me.mode, "deck": me.deck, "ci": me.ci, "art": me.art, "name": me.name}
+	me.merge({"gid": table.gid, "life": 40, "poison": 0, "energy": 0, "exp": 0, "monarch": false, "dead": false, "cd": {}, "tax": {}, "show": false,
+		"zones": {"lib": [], "hand": [], "bf": [], "gy": [], "ex": [], "cmd": []}}, true)
+	me.merge(keep, true)
+	me["cmds"] = []
+	for c in deck.cards:
+		for i in int(c.q):
+			var k := {"u": _uid(), "s": c.id, "n": c.n, "o": pid, "t": false}
+			if c.cmd:
+				k["cm"] = true
+				me.zones.cmd.append(k)
+				me.cmds.append({"u": k.u, "s": k.s, "n": k.n})
+			else:
+				me.zones.lib.append(k)
+	_shuffle(me.zones.lib)
+	undo_stack.clear()
+	W.reset()
+	for i in mini(7, me.zones.lib.size()):
+		me.zones.hand.append(me.zones.lib.pop_front())
+	_commit()
+	game_started.emit()
+
+func _shuffle(a: Array) -> void:
+	var c := Crypto.new()
+	for i in range(a.size() - 1, 0, -1):
+		var j := int(c.generate_random_bytes(4).decode_u32(0) % (i + 1))
+		var x = a[i]
+		a[i] = a[j]
+		a[j] = x
+
+# ---------------------------------------------------------------- acciones
+
+func mark() -> void:
+	undo_stack.append([me.duplicate(true), W.snapshot()])
+	if undo_stack.size() > 40:
+		undo_stack.pop_front()
+
+func undo() -> void:
+	if undo_stack.is_empty():
+		notice.emit("No hay nada que deshacer.")
+		return
+	var both: Array = undo_stack.pop_back()
+	var u: Dictionary = both[0]
+	for k in ["mode", "mat", "back"]:
+		u[k] = me.get(k, "")
+	me = u
+	W.restore(both[1])
+	_commit()
+	say("deshace su última acción.")
+
+func find(uid: String) -> Array:
+	for z in me.zones:
+		for i in me.zones[z].size():
+			if me.zones[z][i].u == uid:
+				return [z, i, me.zones[z][i]]
+	return []
+
+## Busca una carta en la mesa de cualquiera: [pid, carta]
+func find_any(uid: String) -> Array:
+	for p in players():
+		var s := state(p)
+		for z in ["bf", "gy", "ex", "cmd"]:
+			for c in s.get("zones", {}).get(z, []):
+				if c.u == uid:
+					return [p, c]
+	return []
+
+func tag(c: Dictionary) -> String:
+	if c.get("fd", false):
+		return "una carta boca abajo"
+	return "[[%s|%s]]" % [c.s, Cards.display_name(c.s, c.n)]
+
+func _clean(c: Dictionary) -> Dictionary:
+	var k := {"u": c.u, "s": c.s, "n": c.n, "o": c.o, "t": false}
+	for f in ["cm", "k", "x"]:
+		if c.has(f):
+			k[f] = c[f]
+	return k
+
+func default_row(c: Dictionary) -> int:
+	if c.get("fd", false):
+		return 0
+	var t: String = c.x.get("type", "") if c.has("x") else str(Cards.face(c.s, int(c.get("f", 0))).get("type", ""))
+	var en: String = Cards.db.get(c.s, {}).get("type", t)
+	if en.contains("//"):
+		en = en.split("//")[mini(int(c.get("f", 0)), 1)]
+	if en.contains("Creature") or t.contains("Criatura"):
+		return 0
+	return 2 if en.contains("Land") else 1
+
+func is_creature(c: Dictionary) -> bool:
+	return default_row({"s": c.s, "f": c.get("f", 0), "fd": c.get("fd", false)}.merged({"x": c.x} if c.has("x") else {})) == 0
+
+func cycle(uid: String) -> void:
+	if find(uid).is_empty():
+		return
+	var n := tag(find(uid)[2])
+	move([uid], "gy", {"quiet": true})
+	say("cicla %s." % n)
+	sig({"e": "cycle"})
+	draw_cards(1)
+
+## Da fuerza, resistencia y habilidades a varias cartas. fixed: no se va al acabar el turno.
+func grant(uids: Array, p: int, t: int, kw: Array, fixed: bool) -> void:
+	var fn := func(c):
+		if p != 0 or t != 0:
+			var f := "pp" if fixed else "tp"
+			var v: Array = c.get(f, [0, 0])
+			c[f] = [int(v[0]) + p, int(v[1]) + t]
+		if kw.size() > 0:
+			var l: Array = c.get("pk" if fixed else "tk", []).duplicate()
+			for k in kw:
+				if not l.has(k):
+					l.append(k)
+			c["pk" if fixed else "tk"] = l
+	edit(uids, fn)
+	say("da %s a %d criaturas%s." % [_what(p, t, kw), uids.size(), "" if fixed else " hasta final de turno"])
+	act("pump", uids.size())
+
+func _what(p: int, t: int, kw: Array) -> String:
+	var o: Array = ["%+d/%+d" % [p, t]] if p != 0 or t != 0 else []
+	for k in kw:
+		for x in Aura.KW:
+			if x[0] == k:
+				o.append(x[1].to_lower())
+	return ", ".join(o)
+
+## Dobla los contadores. kind vacío: todos los tipos.
+func double_counters(uids: Array, kind := "") -> void:
+	var l: Array = uids.filter(func(u):
+		var f := find(u)
+		return not f.is_empty() and (f[2].get("c", {}).size() > 0 if kind == "" else f[2].get("c", {}).has(kind)))
+	if l.is_empty():
+		notice.emit("No hay contadores que duplicar")
+		return
+	var fn := func(c):
+		for k in c.c.keys():
+			if kind == "" or k == kind:
+				c.c[k] = int(c.c[k]) * 2
+	edit(l, fn, "duplica los contadores de %s.")
+	act("counter", l.size())
+	W.happened(pid, {"e": "counter", "cards": l.map(func(u): return _pub(find(u)[2]))})
+
+## Dobla la fuerza, la resistencia o las dos hasta final de turno, según lo que tenga ahora.
+func double_power(uids: Array, p: bool, t: bool) -> void:
+	var now := {}
+	for u in uids:
+		var f := find(u)
+		if not f.is_empty():
+			now[u] = Combat.pt(f[2])
+	if now.is_empty():
+		return
+	var fn := func(c):
+		var v: Array = c.get("tp", [0, 0])
+		c["tp"] = [int(v[0]) + (now[c.u].x if p else 0), int(v[1]) + (now[c.u].y if t else 0)]
+	edit(now.keys(), fn, "duplica la %s de " % ("fuerza y la resistencia" if p and t else ("fuerza" if p else "resistencia")) + "%s hasta final de turno.")
+	act("pump", now.size())
+
+## Lo que esta carta da mientras siga en la mesa. Vacío: vuelve a lo que diga su texto.
+func set_fx(uid: String, fx: Dictionary) -> void:
+	var fn := func(c):
+		if fx.is_empty():
+			c.erase("fx")
+		else:
+			c["fx"] = fx
+	edit([uid], fn)
+	var f := find(uid)
+	if not fx.is_empty() and not f.is_empty():
+		say("%s da %s." % [tag(f[2]), _what(fx.p, fx.t, fx.kw)])
+	act("change")
+
+## Cambio de fuerza y resistencia que no se va al acabar el turno.
+func pump_fixed(uids: Array, p: int, t: int) -> void:
+	var fn := func(c):
+		var v: Array = c.get("pp", [0, 0])
+		c["pp"] = [int(v[0]) + p, int(v[1]) + t]
+		if c.pp[0] == 0 and c.pp[1] == 0:
+			c.erase("pp")
+	edit(uids, fn, "da %+d/%+d a " % [p, t] + "%s.")
+	act("pump", uids.size())
+
+## Fuerza y resistencia hasta final de turno.
+func pump(uids: Array, p: int, t: int) -> void:
+	var fn := func(c):
+		var v: Array = c.get("tp", [0, 0])
+		c["tp"] = [int(v[0]) + p, int(v[1]) + t]
+		if c.tp[0] == 0 and c.tp[1] == 0:
+			c.erase("tp")
+	edit(uids, fn, "da %+d/%+d hasta final de turno a " % [p, t] + "%s.")
+	act("pump", uids.size())
+
+## o: index, row, tapped, bottom, fd, quiet
+func move(uids: Array, zone: String, o := {}) -> void:
+	mark()
+	var names: Array = []
+	var hidden := 0
+	var idx: int = o.get("index", -1)
+	var ev := {"cast": [], "land": [], "enter": [], "sac": [], "dies": [], "leave": [], "discard": [], "togy": [], "fromgy": []}
+	var milled := false
+	var acts := {}
+	var from_zone := ""
+	for uid in uids:
+		var f := find(uid)
+		if f.is_empty():
+			continue
+		var c: Dictionary = f[2]
+		var src: String = f[0]
+		from_zone = src
+		me.zones[src].remove_at(f[1])
+		var pub: bool = (src in ["bf", "gy", "ex", "cmd"] or zone in ["bf", "gy", "ex", "cmd"]) and not o.get("fd", false) and not c.get("fd", false)
+		if src == zone and zone == "bf":
+			if o.has("row"):
+				c["r"] = o.row
+				c.erase("px")
+				c.erase("py")
+			c.erase("a")
+			_insert(me.zones.bf, c, idx, int(c.get("r", 0)))
+			pub = false
+			o["quiet"] = true
+			continue
+		if pub:
+			names.append(tag(c))
+		else:
+			hidden += 1
+		if src == "bf":
+			for q in me.zones.bf:
+				if q.get("a", "") == c.u:
+					q.erase("a")
+			ev["dies" if zone == "gy" else "leave"].append(_pub(c))
+			if zone == "gy" and (o.get("sac", false) or c.get("k", false) and not is_creature(c)):
+				ev.sac.append(_pub(c))
+			if c.get("k", false):
+				continue
+			if c.o != pid:
+				event({"t": "ret", "to": c.o, "gid": me.gid, "card": _clean(c), "zone": zone, "bottom": o.get("bottom", false)})
+				undo_stack.clear()
+				continue
+		var k := _clean(c)
+		if zone == "bf":
+			if o.get("fd", false):
+				k["fd"] = true
+			if c.has("f"):
+				k["f"] = c.f
+			k["r"] = o.get("row", default_row(k))
+			k.t = o.get("tapped", false)
+			if src != "bf":
+				if (src in ["hand", "cmd"] or o.get("cast", false)) and not o.get("tapped", false) and not o.get("put", false):
+					ev["land" if default_row(k) == 2 else "cast"].append(_pub(k))
+				else:
+					acts["remove"] = 1
+				ev.enter.append(_pub(k))
+			_loyalty(k)
+			_insert(me.zones.bf, k, idx, int(k.r))
+		else:
+			if zone == "ex" and o.get("fd", false):
+				k["fd"] = true
+			if zone == "lib" and not o.get("bottom", false):
+				me.zones.lib.push_front(k)
+			elif idx >= 0:
+				me.zones[zone].insert(mini(idx, me.zones[zone].size()), k)
+				idx += 1
+			else:
+				me.zones[zone].append(k)
+		if src == "gy" and zone != "gy":
+			ev.fromgy.append(_pub(k))
+		if zone == "gy" and src != "bf" and src != "gy" and not o.get("spell", false):
+			ev.togy.append(_pub(k))
+			milled = milled or src == "lib"
+		if zone == "gy" and src == "hand" and not o.get("spell", false):
+			ev.discard.append(_pub(k))
+		elif zone == "gy" and src == "lib":
+			acts["mill"] = int(acts.get("mill", 0)) + 1
+		elif zone != "bf" and src != "bf" and not o.get("spell", false):
+			acts["remove"] = 1
+		if src == "lib" and zone != "gy":
+			acts["look"] = 1
+	if not o.get("quiet", false) and names.size() + hidden > 0:
+		var txt := ""
+		if names.size() > 0:
+			txt = ", ".join(names.slice(0, 12)) + (" y %d más" % (names.size() - 12) if names.size() > 12 else "")
+		if hidden > 0:
+			txt += (" y " if txt != "" else "") + ("una carta" if hidden == 1 else "%d cartas" % hidden)
+		var dest: String = ZONES[zone]
+		if zone == "lib":
+			dest = "el fondo de la biblioteca" if o.get("bottom", false) else "la parte de arriba de la biblioteca"
+		if zone == "bf":
+			say("juega %s%s." % [txt, "" if from_zone in ["hand", "cmd"] else " desde " + ZONES[from_zone]])
+		elif from_zone == "hand" and zone == "hand":
+			pass
+		elif o.get("sac", false):
+			say("sacrifica %s." % txt)
+		elif zone == "gy" and from_zone == "hand":
+			say("descarta %s." % txt)
+		elif zone == "ex" and not o.get("fd", false):
+			say("exilia %s de %s." % [txt, ZONES[from_zone]])
+		else:
+			say("mueve %s de %s a %s." % [txt, ZONES[from_zone], dest])
+	_commit()
+	for k in ["cast", "land"]:
+		if ev[k].size() > 0:
+			sig({"e": k, "cards": ev[k]})
+	for k in acts:
+		act(k, acts[k])
+	for k in ["enter", "sac", "dies", "leave", "discard", "togy", "fromgy"]:
+		if ev[k].size() > 0:
+			sig({"e": k, "cards": ev[k], "lib": milled})
+
+## Coloca cartas a mano en tu mesa: at va de 0 a 1 en cada eje.
+func put_at(uids: Array, at: Vector2) -> void:
+	mark()
+	var i := 0
+	for u in uids:
+		var f := find(u)
+		if f.is_empty() or f[0] != "bf":
+			continue
+		var c: Dictionary = f[2]
+		me.zones.bf.remove_at(f[1])
+		c.erase("a")
+		c["px"] = snappedf(clampf(at.x + i * 0.035, 0, 1), 0.001)
+		c["py"] = snappedf(clampf(at.y + i * 0.02, 0, 1), 0.001)
+		me.zones.bf.append(c)
+		i += 1
+	_commit()
+
+func tidy(uids := []) -> void:
+	mark()
+	for c in me.zones.bf:
+		if uids.is_empty() or uids.has(c.u):
+			c.erase("px")
+			c.erase("py")
+	_commit()
+
+func _loyalty(k: Dictionary) -> void:
+	var l := str(Cards.face(k.s, int(k.get("f", 0))).get("l", ""))
+	if l.is_valid_int():
+		k["c"] = {"lealtad": int(l)}
+	elif str(Cards.db.get(k.s, {}).get("type", "")).contains("Class"):
+		k["c"] = {"nivel": 1}
+	elif str(Cards.db.get(k.s, {}).get("type", "")).contains("Saga") and not k.get("fd", false):
+		k["c"] = {"capítulo": 1}
+
+func _insert(a: Array, c: Dictionary, idx: int, row: int) -> void:
+	c["r"] = row
+	if idx < 0:
+		a.append(c)
+		return
+	var n := 0
+	for i in a.size():
+		if int(a[i].get("r", 0)) == row and not a[i].has("a"):
+			if n == idx:
+				a.insert(i, c)
+				return
+			n += 1
+	a.append(c)
+
+func draw_cards(n: int) -> void:
+	mark()
+	var got := 0
+	for i in n:
+		if me.zones.lib.is_empty():
+			break
+		me.zones.hand.append(me.zones.lib.pop_front())
+		got += 1
+	_commit()
+	if got > 0:
+		say("roba una carta." if got == 1 else "roba %d cartas." % got)
+		sig({"e": "draw", "n": got})
+
+func top_to(n: int, zone: String, fd := false) -> void:
+	var u: Array = []
+	for c in me.zones.lib.slice(0, n):
+		u.append(c.u)
+	if u.size() > 0:
+		move(u, zone, {"fd": fd})
+
+## Resultado de un scry o surveil: orden de arriba y las que se van.
+func peeked(order: Array, away: Array, surveil: bool) -> void:
+	mark()
+	var ids: Array = order.map(func(c): return c.u)
+	var rest: Array = me.zones.lib.filter(func(c): return not ids.has(c.u))
+	var here: Array = order.filter(func(c): return me.zones.lib.any(func(k): return k.u == c.u))
+	var keep: Array = here.filter(func(c): return not away.has(c.u))
+	var gone: Array = here.filter(func(c): return away.has(c.u))
+	me.zones.lib = keep + rest + ([] if surveil else gone)
+	if surveil:
+		me.zones.gy.append_array(gone)
+	_commit()
+	act("look")
+	if surveil and gone.size() > 0:
+		say("deja %d arriba y manda %s al cementerio." % [keep.size(), ", ".join(gone.map(tag))])
+		sig({"e": "togy", "cards": gone.map(_pub), "lib": true})
+	else:
+		say("deja %d arriba y %d %s." % [keep.size(), gone.size(), "al cementerio" if surveil else "al fondo"])
+
+## Manda al fondo, al azar, las cartas pasadas por una cascada o similar.
+func bury(ids: Array) -> void:
+	mark()
+	var gone: Array = me.zones.lib.filter(func(c): return ids.has(c.u))
+	_shuffle(gone)
+	me.zones.lib = me.zones.lib.filter(func(c): return not ids.has(c.u)) + gone
+	_commit()
+	act("look")
+
+func shuffle_library() -> void:
+	mark()
+	_shuffle(me.zones.lib)
+	_commit()
+	say("baraja su biblioteca.")
+
+func mulligan() -> void:
+	mark()
+	me.zones.lib.append_array(me.zones.hand)
+	me.zones.hand = []
+	_shuffle(me.zones.lib)
+	for i in mini(7, me.zones.lib.size()):
+		me.zones.hand.append(me.zones.lib.pop_front())
+	me["mull"] = int(me.get("mull", 0)) + 1 if me.get("mull_gid", "") == me.gid else 1
+	me["mull_gid"] = me.gid
+	_commit()
+	say("hace mulligan (%d)." % me.mull)
+
+func edit(uids: Array, fn: Callable, text := "") -> void:
+	mark()
+	var t: Array = []
+	for u in uids:
+		var f := find(u)
+		if not f.is_empty():
+			fn.call(f[2])
+			t.append(tag(f[2]))
+	_commit()
+	if text != "" and t.size() > 0:
+		say(text % ", ".join(t))
+
+func tap(uids: Array) -> void:
+	var f := find(uids[0])
+	if f.is_empty() or f[0] != "bf":
+		return
+	var v: bool = not f[2].t
+	edit(uids, func(c): c.t = v)
+	act("tap", uids.size())
+	if v:
+		W.happened(pid, {"e": "tapped", "cards": uids.filter(func(u): return not find(u).is_empty()).map(func(u): return _pub(find(u)[2]))})
+
+func untap_all() -> void:
+	mark()
+	for c in me.zones.bf:
+		if not c.get("nu", false):
+			c.t = false
+	_commit()
+	say("endereza todo.")
+	act("tap")
+
+func counter(uids: Array, kind: String, d: int) -> void:
+	var fn := func(c):
+		if not c.has("c"):
+			c["c"] = {}
+		var v := int(c.c.get(kind, 0)) + d
+		if v <= 0:
+			c.c.erase(kind)
+		else:
+			c.c[kind] = v
+	edit(uids, fn)
+	act("counter", uids.size())
+	if kind == "nivel" and d > 0:
+		for u in uids:
+			var f := find(u)
+			if not f.is_empty():
+				W.happened(pid, {"e": "level", "c": _pub(f[2]), "lv": int(f[2].c.get("nivel", 1))})
+	if d > 0:
+		W.happened(pid, {"e": "counter", "cards": uids.filter(func(u): return not find(u).is_empty()).map(func(u): return _pub(find(u)[2]))})
+
+func set_life(v: int) -> void:
+	mark()
+	var d := v - int(me.life)
+	me.life = v
+	_commit()
+	_life_log(d)
+	if d != 0:
+		sig({"e": "life", "n": d})
+
+var _ld := 0
+var _lt := 0
+func _life_log(d: int) -> void:
+	_ld += d
+	_lt += 1
+	var k := _lt
+	await get_tree().create_timer(1.2).timeout
+	if k == _lt and _ld != 0 and _room() != "":
+		say("%s %d vidas (tiene %d)." % ["gana" if _ld > 0 else "pierde", absi(_ld), int(me.life)])
+		_ld = 0
+
+func stat(k: String, d: int) -> void:
+	mark()
+	me[k] = maxi(0, int(me[k]) + d)
+	_commit()
+	say("tiene %d de %s." % [me[k], {"poison": "veneno", "energy": "energía", "exp": "experiencia"}[k]])
+	act("stat")
+	act("counter")
+
+func commander_damage(uid: String, d: int) -> void:
+	mark()
+	var v := maxi(0, int(me.cd.get(uid, 0)) + d)
+	me.cd[uid] = v
+	_commit()
+
+func concede(v := true) -> void:
+	mark()
+	me.dead = v
+	_commit()
+	say("queda fuera de la partida." if v else "vuelve a la partida.")
+	if v and table.active == pid:
+		pass_turn()
+
+func add_token(id: String, n: String, count := 1, custom := {}) -> void:
+	var gid: String = me.gid
+	var left := 4.0
+	while id != "" and Cards.get_card(id).is_empty() and left > 0:
+		await get_tree().create_timer(0.1).timeout
+		left -= 0.1
+	if me.gid != gid:
+		return
+	mark()
+	var c := {}
+	for i in count:
+		c = {"u": _uid(), "s": id, "n": n, "o": pid, "t": false, "k": true}
+		if not custom.is_empty():
+			c["x"] = custom
+		c["r"] = default_row(c)
+		me.zones.bf.append(c)
+	_commit()
+	say("crea %s%s." % [("%d fichas: " % count) if count > 1 else "una ficha: ", tag(c)])
+	act("token", count)
+	sig({"e": "create", "cards": me.zones.bf.slice(-count).map(_pub)})
+	sig({"e": "enter", "cards": me.zones.bf.slice(-count).map(_pub)})
+
+func copy_card(src: Dictionary, count := 1) -> void:
+	mark()
+	var c := {}
+	for i in count:
+		c = _clean(src)
+		c.erase("cm")
+		c.u = _uid()
+		c.o = pid
+		c["k"] = true
+		if src.has("f"):
+			c["f"] = src.f
+		c["r"] = default_row(c)
+		_loyalty(c)
+		me.zones.bf.append(c)
+	_commit()
+	say("crea una ficha copia de %s." % tag(c))
+	act("token", count)
+	sig({"e": "create", "cards": me.zones.bf.slice(-count).map(_pub)})
+	sig({"e": "enter", "cards": me.zones.bf.slice(-count).map(_pub)})
+
+func give(uid: String, to: String) -> void:
+	var f := find(uid)
+	if f.is_empty() or f[0] != "bf":
+		return
+	var c: Dictionary = f[2]
+	me.zones.bf.remove_at(f[1])
+	undo_stack.clear()
+	var k := c.duplicate(true)
+	event({"t": "give", "to": to, "gid": me.gid, "card": k})
+	say("da el control de %s a %s." % [tag(c), pname(to)])
+	_commit()
+	act("change")
+
+func attach(uids: Array, host: String) -> void:
+	var h := find_any(host)
+	if h.is_empty():
+		return
+	mark()
+	for u in uids:
+		var f := find(u)
+		if f.is_empty() or u == host or h[1].get("a", "") == u:
+			continue
+		var c: Dictionary = f[2]
+		if f[0] != "bf":
+			me.zones[f[0]].remove_at(f[1])
+			c = _clean(c)
+			c["r"] = default_row(c)
+			me.zones.bf.append(c)
+		c["a"] = host
+		say("anexa %s a %s." % [tag(c), tag(h[1])])
+		if f[0] in ["hand", "cmd"]:
+			sig({"e": "cast", "cards": [_pub(c)]})
+		if f[0] != "bf":
+			sig({"e": "enter", "cards": [_pub(c)]})
+	_commit()
+	act("change")
+
+func attack(uids: Array, target: String) -> void:
+	var fn := func(c):
+		c["atk"] = target
+		c.t = true
+	edit(uids, fn, "ataca a " + pname(target) + " con %s.")
+	sig({"e": "attack", "to": target, "cards": uids.filter(func(u): return not find(u).is_empty()).map(func(u): return _pub(find(u)[2]))})
+
+func point(from_uid: String, to: String) -> void:
+	var e := {"t": "arrow", "a": from_uid, "b": to}
+	event(e)
+	arrow.emit(e)
+	var a := find_any(from_uid)
+	var b := find_any(to)
+	if not a.is_empty():
+		say("señala a %s con %s." % [tag(b[1]) if not b.is_empty() else pname(to), tag(a[1])])
+
+func reveal(cards: Array, title: String, to := "") -> void:
+	var l: Array = []
+	for c in cards:
+		l.append({"s": c.s, "n": c.n})
+	var e := {"t": "reveal", "cards": l, "title": title}
+	if to != "":
+		e["to"] = to
+	event(e)
+	say("enseña %s%s." % [title, " a " + pname(to) if to != "" else ""])
+	act("look")
+
+func toggle_mode() -> void:
+	me.mode = "manual" if me.mode == "ayudas" else "ayudas"
+	W.reset()
+	_commit()
+
+## Hace brillar una carta de cualquier mesa para todos.
+func highlight(uid: String) -> void:
+	var f := find_any(uid)
+	if f.is_empty():
+		notice.emit("Esa carta no la ven los demás. Para enseñarla usa Enseñar a todos.")
+		return
+	event({"t": "glow", "u": uid})
+	glow.emit(pid, uid)
+	say("señala %s%s." % [tag(f[1]), "" if f[0] == pid else " de " + pname(f[0])])
+
+func share_deck(d: Dictionary) -> void:
+	event({"t": "deck", "d": {"name": d.name, "by": d.get("by", ""), "src": d.get("src", ""), "cards": d.cards}})
+	say("ofrece su mazo %s." % d.name)
+
+func roll(sides: int, count := 1) -> void:
+	var v: Array = []
+	var sum := 0
+	for i in count:
+		v.append(randi_range(1, sides))
+		sum += v[-1]
+	if count == 1:
+		say("tira un dado de %d: sale %d." % [sides, v[0]])
+	else:
+		say("tira %d dados de %d: %s. Suman %d." % [count, sides, ", ".join(v.map(func(x): return str(x))), sum])
+	act("roll", count)
+	sig({"e": "roll", "v": v, "s": sides})
+
+# ---------------------------------------------------------------- turnos
+
+func can_turn() -> bool:
+	return table.active == pid or not online(table.active) or state(table.active).get("dead", false)
+
+func set_phase(i: int) -> void:
+	if not table.on or not can_turn():
+		notice.emit("Es el turno de %s." % pname(table.active))
+		return
+	if i >= PHASES.size():
+		pass_turn()
+		return
+	var again := i == int(table.phase) and i in [1, 4, 6] or i < int(table.phase) and i in [1, 4]
+	set_table({"phase": i, "x": int(table.get("x", 0)) + (1 if again else 0)})
+	if again:
+		say("hace otro %s." % ["", "mantenimiento", "", "", "combate", "", "paso final"][i])
+	if i > 4 and table.active == pid:
+		_end_attack()
+
+func _end_attack() -> void:
+	if not me.zones.bf.any(func(c): return c.has("atk")):
+		return
+	for c in me.zones.bf:
+		c.erase("atk")
+	_commit()
+
+func next_phase() -> void:
+	set_phase(int(table.phase) + 1)
+
+func pass_turn() -> void:
+	if not table.on or not can_turn():
+		notice.emit("Es el turno de %s." % pname(table.active))
+		return
+	if table.active == pid:
+		_end_attack()
+	var o: Array = table.order
+	var i := o.find(table.active)
+	var turn := int(table.turn)
+	for k in o.size():
+		i += 1
+		if i >= o.size():
+			i = 0
+			turn += 1
+		if not state(o[i]).get("dead", false):
+			break
+	if o[i] == table.active and turn == int(table.turn):
+		turn += 1
+	set_table({"active": o[i], "phase": 0, "turn": turn})
+	say("pasa el turno a %s." % pname(o[i]))
+
+func give_turn(p: String) -> void:
+	set_table({"active": p, "phase": 0, "turn": int(table.turn) + (1 if p == table.active else 0)})
+	say("da el turno a %s." % pname(p))

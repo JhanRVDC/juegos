@@ -1,0 +1,144 @@
+class_name Combat
+extends RefCounted
+## Cuentas de combate y valor de las cartas, para la IA y para el panel de bloqueos.
+
+static func text(c: Dictionary) -> String:
+	if c.has("x"):
+		return str(c.x.get("text", "")).to_lower()
+	var f := Cards.face(str(c.get("s", "")), int(c.get("f", 0)))
+	return str(f.get("or", f.get("text", ""))).to_lower()
+
+static var _rx := {}
+static func rx(p: String) -> RegEx:
+	if not _rx.has(p):
+		_rx[p] = RegEx.create_from_string(p)
+	return _rx[p]
+
+## ¿Tiene esa habilidad (en inglés) escrita como palabra clave?
+static func own(c: Dictionary, kw: String) -> bool:
+	return rx("(^|\\n|, |; )" + kw + "(,|;|\\n|$| \\(| and)").search(text(c)) != null
+
+## Suya o de prestado, por otra carta o puesta a mano.
+static func has(c: Dictionary, kw: String) -> bool:
+	return own(c, kw) or c.has("u") and Aura.gained(c).has(kw)
+
+static func num(v, n := 0) -> int:
+	return int(str(v)) if str(v).is_valid_int() else n
+
+## Lo que suman los contadores (+1/+1, +1/+0...), lo de este turno y lo fijo.
+static func extra(c: Dictionary) -> Vector2i:
+	var v := Vector2i.ZERO
+	var k: Dictionary = c.get("c", {})
+	for x in k:
+		var m := rx("^([+-]\\d+)/([+-]\\d+)$").search(str(x))
+		if m:
+			v += Vector2i(int(m.get_string(1)), int(m.get_string(2))) * int(k[x])
+	for f in ["tp", "pp"]:
+		if c.has(f):
+			v += Vector2i(int(c[f][0]), int(c[f][1]))
+	return v
+
+## Fuerza y resistencia con contadores, equipos y lo que da su dueño a todas.
+static func pt(c: Dictionary, _board := []) -> Vector2i:
+	if c.get("fd", false):
+		return Vector2i(2, 2)
+	var f: Dictionary = c.x if c.has("x") else Cards.face(str(c.get("s", "")), int(c.get("f", 0)))
+	var v := Vector2i(num(f.get("p", ""), 1), num(f.get("t", ""), 1))
+	v += extra(c)
+	if c.has("u"):
+		v += Aura.bonus(c)
+	return v
+
+static func worth(c: Dictionary) -> float:
+	var k: Dictionary = Cards.db.get(str(c.get("s", "")), {})
+	var ty: String = str(k.get("type", ""))
+	if ty.contains("Land") and not ty.contains("Creature"):
+		return 0.5
+	var v := float(k.get("cmc", 0)) + (0.0 if not c.get("k", false) else 0.6)
+	var p := num(Cards.face(str(c.get("s", "")), int(c.get("f", 0))).get("p", "")) if not c.has("x") else num(c.x.get("p", ""))
+	v += p * 0.5 + (2.5 if c.get("cm", false) else 0.0) + (2.0 if ty.contains("Planeswalker") else 0.0)
+	return v + int(c.get("c", {}).get("+1/+1", 0)) * 0.7
+
+static func can_block(b: Dictionary, a: Dictionary) -> bool:
+	if b.get("t", false) or has(b, "decayed") or text(b).contains("can't block"):
+		return false
+	var t := text(a)
+	if t.contains("can't be blocked.") or has(a, "shadow") or has(a, "horsemanship") or has(a, "menace"):
+		return false
+	if has(a, "flying") and not has(b, "flying") and not has(b, "reach"):
+		return false
+	return true
+
+## pairs: [[atacante, bloqueador o {}]]. Devuelve daño, muertos de cada lado, etc.
+static func resolve(pairs: Array, ab: Array, bb: Array) -> Dictionary:
+	var r := {"dmg": 0, "cmd": {}, "da": [], "db": [], "gain": 0, "poison": 0}
+	for q in pairs:
+		var a: Dictionary = q[0]
+		var b: Dictionary = q[1]
+		var ap := pt(a, ab)
+		var pw := maxi(0, ap.x)
+		var ds := has(a, "double strike")
+		var hit := 0
+		if b.is_empty():
+			hit = pw * (2 if ds else 1)
+		else:
+			var bp := pt(b, bb)
+			var kills: bool = pw >= bp.y or pw > 0 and has(a, "deathtouch")
+			if ds and pw * 2 >= bp.y:
+				kills = true
+			var hurt: bool = bp.x >= ap.y or bp.x > 0 and has(b, "deathtouch")
+			var af: bool = ds or has(a, "first strike")
+			var bf: bool = has(b, "double strike") or has(b, "first strike")
+			if af and not bf and pw >= bp.y:
+				hurt = false
+			if bf and not af and bp.x >= ap.y:
+				kills = false
+			if kills and not has(b, "indestructible"):
+				r.db.append(b.u)
+			if hurt and not has(a, "indestructible"):
+				r.da.append(a.u)
+			if has(a, "trample"):
+				hit = maxi(0, pw - (1 if has(a, "deathtouch") else maxi(0, bp.y)))
+			if has(a, "lifelink"):
+				r.gain += pw - hit
+		if has(a, "infect"):
+			r.poison += hit
+		else:
+			r.dmg += hit
+		if has(a, "lifelink"):
+			r.gain += hit
+		if a.get("cm", false) and hit > 0:
+			r.cmd[a.u] = hit
+	return r
+
+## Cómo bloquearía la IA. {atacante: bloqueador}
+static func choose(atk: Array, ab: Array, mine: Array, mb: Array, life: int, sharp: float) -> Dictionary:
+	var out := {}
+	var free: Array = mine.filter(func(c): return not c.get("t", false))
+	var l := atk.duplicate()
+	l.sort_custom(func(x, y): return pt(x, ab).x > pt(y, ab).x)
+	var left := 0
+	for a in l:
+		left += maxi(0, pt(a, ab).x)
+	for a in l:
+		var best := {}
+		var score := 0.0
+		var danger: bool = left >= life or life - left < 8
+		for b in free:
+			if not can_block(b, a):
+				continue
+			var r := resolve([[a, b]], ab, mb)
+			var v := (worth(a) if r.da.size() > 0 else 0.0) - (worth(b) if r.db.size() > 0 else -0.4)
+			if left >= life:
+				v += 50.0
+			elif danger:
+				v += pt(a, ab).x * 0.8
+			v += randf_range(-1.0, 1.0) * (1.0 - sharp) * 2.0
+			if v > score:
+				score = v
+				best = b
+		if not best.is_empty():
+			out[a.u] = best
+			free.erase(best)
+			left -= maxi(0, pt(a, ab).x)
+	return out

@@ -1,0 +1,333 @@
+class_name BoardView
+extends Control
+## Tapete de un jugador: su comandante de fondo, sus vidas, montones y tres filas
+## (criaturas, resto de permanentes y tierras).
+
+var pid := ""
+var table: Node
+var art := TextureRect.new()
+var frame := Control.new()
+var layer := Control.new()
+var top_frame := Control.new()
+var piles := {}
+var cards := {}
+var minus: Button
+var plus: Button
+var rows_rect := Rect2()
+var row_y: Array = [0, 0, 0]
+var row_h: Array = [0, 0, 0]
+var band_from := Vector2.INF
+var band_to := Vector2.ZERO
+var info_w := 150.0
+var low := true           # está abajo, en grande
+
+func _init(p := "", t: Node = null) -> void:
+	pid = p
+	table = t
+	clip_contents = true
+	art.stretch_mode = TextureRect.STRETCH_SCALE
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	frame.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	Cards.symbol_ready.connect(frame.queue_redraw)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	for c in [art, frame, layer, top_frame]:
+		c.set_anchors_preset(PRESET_FULL_RECT)
+		c.mouse_filter = MOUSE_FILTER_IGNORE
+		add_child(c)
+	art.material = UI.cloth()
+	frame.draw.connect(_paint)
+	top_frame.draw.connect(_paint_top)
+	for z in ["cmd", "lib", "gy", "ex"]:
+		piles[z] = Pile.new(pid, z, table)
+		add_child(piles[z])
+	if pid == Game.pid:
+		minus = _life_btn("-", -1)
+		plus = _life_btn("+", 1)
+	resized.connect(sync)
+	Cards.web_ready.connect(func(k): if k.begins_with("mat"): sync())
+	Cards.image_ready.connect(func(k): if k.ends_with("_art") and Game.state(pid).get("art", "") != "" and k.begins_with(Game.state(pid).art): sync())
+	Cards.card_ready.connect(func(id): if id == Game.state(pid).get("art", ""): sync())
+
+func _life_btn(t: String, d: int) -> Button:
+	var b := UI.button(t, func(): Game.set_life(int(Game.me.life) + d))
+	b.add_theme_font_size_override("font_size", 24)
+	b.add_theme_stylebox_override("normal", UI.key(Color(UI.RAISED, 0.95), 2, 0, 2))
+	b.focus_mode = FOCUS_NONE
+	add_child(b)
+	return b
+
+func mine() -> bool:
+	return pid == Game.pid
+
+func sync() -> void:
+	var s := Game.state(pid)
+	if s.is_empty() or size.x < 20:
+		return
+	var mat := Cards.web_image(str(s.get("mat", "")), "mat")
+	art.texture = mat if mat else Cards.big_art(s.get("art", ""))
+	if art.texture == null:
+		art.texture = UI.felt()
+	var active: bool = Game.table.active == pid and Game.table.on
+	var cm: ShaderMaterial = art.material
+	cm.set_shader_parameter("box", size)
+	cm.set_shader_parameter("full", 1.0 if mat and mat.get_width() >= 1200 else 0.0)
+	cm.set_shader_parameter("dark", 0.22 if mat else 0.56)
+	cm.set_shader_parameter("stitch", Color(UI.LIGHT, 1.0 if active else 0.5))
+	cm.set_shader_parameter("lit", 1.0 if active else 0.0)
+	modulate = Color(0.6, 0.6, 0.6) if s.dead else Color.WHITE
+	info_w = clampf(size.x * 0.16, 122.0, 190.0)
+	cm.set_shader_parameter("left", info_w)
+	var ph := minf((size.y - 126) / 2.0 - 6, (info_w - 22) / 2.0 * CardView.RATIO)
+	var pw := ph / CardView.RATIO
+	var x0 := 6 + (info_w - 6 - pw * 2 - 5) / 2.0
+	var y0 := size.y - ph * 2 - 16
+	var i := 0
+	for z in ["cmd", "lib", "gy", "ex"]:
+		var p: Pile = piles[z]
+		p.position = Vector2(x0 + (i % 2) * (pw + 5), y0 + (i / 2) * (ph + 5))
+		p.size = Vector2(pw, ph)
+		p.sync()
+		i += 1
+	if minus:
+		var bw := 34 if info_w > 150 else 24
+		minus.position = Vector2(12, 48)
+		minus.size = Vector2(bw, 36)
+		plus.position = Vector2(info_w - bw - 6, 48)
+		plus.size = Vector2(bw, 36)
+	_layout(s)
+	frame.queue_redraw()
+	top_frame.queue_redraw()
+
+func _layout(s: Dictionary) -> void:
+	rows_rect = Rect2(info_w + 14, 12, size.x - info_w - 30, size.y - 24)
+	var rows: Array = [[], [], []]
+	var att := {}
+	var free: Array = []
+	var on_table := {}
+	for p in Game.players():
+		for c in Game.state(p).get("zones", {}).get("bf", []):
+			on_table[c.u] = true
+	for p in Game.players():
+		for c in Game.state(p).get("zones", {}).get("bf", []):
+			if c.has("a") and on_table.has(c.a):
+				if not att.has(c.a):
+					att[c.a] = []
+				att[c.a].append([c, p])
+			elif p == pid and c.has("px"):
+				free.append(c)
+			elif p == pid:
+				rows[clampi(int(c.get("r", 0)), 0, 2)].append(c)
+	var w := [0.0, 0.0, 0.0]
+	for r in 3:
+		w[r] = 1.0 if rows[r].size() > 0 else 0.3
+	var tot: float = w[0] + w[1] + w[2]
+	var order := [0, 1, 2]
+	var y := rows_rect.position.y
+	for r in order:
+		row_h[r] = rows_rect.size.y * w[r] / tot
+		row_y[r] = y
+		y += row_h[r]
+	var used := {}
+	var seq: Array = []
+	for r in 3:
+		var h: float = minf(row_h[r] - 8, rows_rect.size.y * 0.46)
+		if rows[r].is_empty():
+			continue
+		var cw := h / CardView.RATIO
+		var steps: Array = []
+		var total := 0.0
+		for k in rows[r].size():
+			var c: Dictionary = rows[r][k]
+			var slot: float = h * 0.98 if c.t else cw
+			slot += 7
+			if k + 1 < rows[r].size():
+				var n: Dictionary = rows[r][k + 1]
+				if n.s == c.s and n.n == c.n and n.t == c.t and _plain(c, att) and _plain(n, att):
+					slot = (h if c.t else cw) * 0.3
+			slot += att.get(c.u, []).size() * cw * 0.36
+			steps.append(slot)
+			total += slot
+		var last_w: float = (h if rows[r][-1].t else cw)
+		var span: float = total - steps[-1] + last_w + att.get(rows[r][-1].u, []).size() * cw * 0.36
+		var k_sc := 1.0
+		if span > rows_rect.size.x:
+			k_sc = (rows_rect.size.x - last_w) / maxf(1.0, span - last_w)
+		var x: float = rows_rect.position.x + maxf(0.0, (rows_rect.size.x - span) / 2.0)
+		var cy: float = row_y[r] + row_h[r] / 2.0
+		var run := 1
+		for k in rows[r].size():
+			var c: Dictionary = rows[r][k]
+			var vw: float = h if c.t else cw
+			var a: Array = att.get(c.u, [])
+			for q in range(a.size() - 1, -1, -1):
+				var pos := Vector2(x + vw / 2.0 + (q + 1) * cw * 0.36 * k_sc, cy - h * 0.06)
+				seq.append([a[q][0], a[q][1], pos - Vector2(cw, h) / 2, Vector2(cw, h)])
+				_nested(a[q][0], att, pos, Vector2(cw, h), seq)
+			var same: bool = k > 0 and rows[r][k - 1].s == c.s and rows[r][k - 1].n == c.n and rows[r][k - 1].t == c.t and _plain(c, att) and _plain(rows[r][k - 1], att)
+			run = run + 1 if same else 1
+			var goes: bool = k + 1 < rows[r].size() and rows[r][k + 1].s == c.s and rows[r][k + 1].n == c.n and rows[r][k + 1].t == c.t and _plain(rows[r][k + 1], att) and _plain(c, att)
+			seq.append([c, pid, Vector2(x + vw / 2.0, cy) - Vector2(cw, h) / 2, Vector2(cw, h), 0 if goes else run])
+			x += steps[k] * k_sc
+	# las que su dueño ha colocado a mano, donde las dejó
+	for c in free:
+		var h := rows_rect.size.y * 0.30
+		var cw := h / CardView.RATIO
+		var pos := rows_rect.position + Vector2(clampf(float(c.px), 0, 1) * rows_rect.size.x, clampf(float(c.py), 0, 1) * rows_rect.size.y)
+		pos = pos.clamp(rows_rect.position + Vector2(cw, h) / 2, rows_rect.end - Vector2(cw, h) / 2)
+		var a: Array = att.get(c.u, [])
+		for q in range(a.size() - 1, -1, -1):
+			var ap := pos + Vector2((q + 1) * cw * 0.36, -h * 0.06)
+			seq.append([a[q][0], a[q][1], ap - Vector2(cw, h) / 2, Vector2(cw, h)])
+			_nested(a[q][0], att, ap, Vector2(cw, h), seq)
+		seq.append([c, pid, pos - Vector2(cw, h) / 2, Vector2(cw, h), 0])
+	for q in seq:
+		var c: Dictionary = q[0]
+		used[c.u] = true
+		var v: CardView
+		var fresh := not cards.has(c.u)
+		if fresh:
+			v = CardView.new()
+			v.table = table
+			cards[c.u] = v
+			layer.add_child(v)
+		else:
+			v = cards[c.u]
+		v.stack = q[4] if q.size() > 4 else 0
+		v.selected = table.selection.has(c.u)
+		v.setup(c, q[1], "bf")
+		v.place(q[2], q[3], PI / 2 if c.t else 0.0, not fresh)
+		layer.move_child(v, -1)
+	for u in cards.keys():
+		if not used.has(u):
+			cards[u].queue_free()
+			cards.erase(u)
+
+func _nested(c: Dictionary, att: Dictionary, pos: Vector2, sz: Vector2, seq: Array) -> void:
+	var i := 1
+	for a in att.get(c.u, []):
+		if seq.size() < 400 and a[0].u != c.a:
+			seq.insert(maxi(0, seq.size() - 1), [a[0], a[1], pos + Vector2(sz.x * 0.3 * i, -sz.y * 0.05) - sz / 2, sz])
+			i += 1
+
+func _plain(c: Dictionary, att: Dictionary) -> bool:
+	if c.has("pp") or c.has("pk") or c.has("tk") or c.has("fx"):
+		return false
+	return c.get("c", {}).is_empty() and not att.has(c.u) and not c.has("atk") and not c.has("tp") and Watch.missed(c.u).is_empty() and c.get("note", "") == "" and int(c.get("r", 0)) != 1 or (c.get("k", false) and c.get("c", {}).is_empty() and not att.has(c.u))
+
+func _paint() -> void:
+	var s := Game.state(pid)
+	if s.is_empty():
+		return
+	var bg := UI.box(Color(UI.DEEP, 0.72), 3)
+	bg.corner_radius_top_right = 0
+	bg.corner_radius_bottom_right = 0
+	frame.draw_style_box(bg, Rect2(9, 9, info_w - 7, size.y - 18))
+	var n: String = s.name
+	if not Game.online(pid):
+		n += " (sin conexión)"
+	frame.draw_string(UI.bold, Vector2(12, 28), Lang.x(n), HORIZONTAL_ALIGNMENT_CENTER, info_w - 16, 18, UI.TEXT if Game.online(pid) else UI.SOFT)
+	# la vida, dentro de un aro con los colores del comandante
+	var life := int(s.life)
+	var o := Vector2(4 + info_w / 2.0, 66)
+	var cols := UI.ci_syms(s.get("ci", []))
+	frame.draw_circle(o, 31, Color(UI.DEEP, 0.9), true, -1, true)
+	frame.draw_arc(o, 31, 0, TAU, 64, Color(UI.LIGHT, 0.55), 2, true)
+	for i in cols.size():
+		var an := PI / 2 - (i - (cols.size() - 1) / 2.0) * 0.62
+		UI.pip(frame, o + Vector2(cos(an), sin(an)) * 31, 8.5, cols[i])
+	var lt := "Fuera" if s.dead else str(life)
+	var ls := 19 if s.dead else (28 if lt.length() > 2 else 36)
+	frame.draw_string(UI.display, o + Vector2(-40, ls * 0.33), Lang.x(lt), HORIZONTAL_ALIGNMENT_CENTER, 80, ls, UI.DANGER if life <= 10 else UI.TEXT)
+	var bits: Array = []
+	if not mine():
+		bits.append("Mano %d" % int(s.get("n_hand", 0)))
+	for k in [["poison", "Ven."], ["energy", "En."], ["exp", "Exp."]]:
+		if int(s.get(k[0], 0)) > 0:
+			bits.append("%s %d" % [k[1], int(s[k[0]])])
+	if s.get("monarch", false):
+		bits.append("Monarca")
+	var worst := 0
+	for u in s.get("cd", {}):
+		worst = maxi(worst, int(s.cd[u]))
+	if worst > 0:
+		bits.append("Cmd %d" % worst)
+	frame.draw_string(UI.body, Vector2(10, 120), "  ".join(bits.map(func(t): return Lang.x(t))), HORIZONTAL_ALIGNMENT_CENTER, info_w - 12, 15, UI.TEXT)
+	if mine() and Watch.missed(Watch.MONARCH).size() > 0:
+		CardView.sign_at(frame, o + Vector2(27, -25), 11)
+	if mine() and s.zones.bf.is_empty():
+		frame.draw_string(UI.body, Vector2(info_w, size.y / 2), Lang.x("Arrastra aquí una carta de la mano para jugarla" if low else "Tu mesa"), HORIZONTAL_ALIGNMENT_CENTER, size.x - info_w, 20, UI.SOFT)
+
+func _paint_top() -> void:
+	if band_from != Vector2.INF:
+		var r := Rect2(band_from, band_to - band_from).abs()
+		top_frame.draw_rect(r, Color(UI.LIGHT, 0.15))
+		top_frame.draw_rect(r, UI.LIGHT, false, 1)
+
+func _gui_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton:
+		if e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
+			table.player_menu(pid)
+		elif e.button_index == MOUSE_BUTTON_LEFT:
+			if e.pressed and e.double_click:
+				band_from = Vector2.INF
+				table.focus_on(pid)
+			elif e.pressed and mine():
+				if e.position.x < info_w and e.position.y >= 80 and e.position.y < 101 and Watch.missed(Watch.MONARCH).size() > 0:
+					Watch.dismiss(Watch.MONARCH)
+				elif e.position.x < info_w and e.position.y > 38 and e.position.y < 82:
+					UI.ask_text(table, "Tus vidas", str(int(Game.me.life)), "Cambiar", func(t): if t.is_valid_int(): Game.set_life(int(t)))
+				else:
+					band_from = e.position
+					band_to = e.position
+			elif not e.pressed and band_from != Vector2.INF:
+				var r := Rect2(band_from, band_to - band_from).abs()
+				band_from = Vector2.INF
+				var sel: Array = []
+				if r.size.length() > 8:
+					for u in cards:
+						var v: CardView = cards[u]
+						if v.owner_pid == Game.pid and r.has_point(v.position + v.size / 2):
+							sel.append(u)
+				table.select(sel)
+				top_frame.queue_redraw()
+	elif e is InputEventMouseMotion and band_from != Vector2.INF:
+		band_to = e.position
+		top_frame.queue_redraw()
+
+func row_at(y: float) -> int:
+	for r in 3:
+		if y >= row_y[r] and y < row_y[r] + row_h[r]:
+			return r
+	return 0 if low == (y < size.y / 2) else 2
+
+func index_at(x: float, row: int, skip: Array) -> int:
+	var n := 0
+	for c in Game.me.zones.bf:
+		if int(c.get("r", 0)) == row and not c.has("a") and not skip.has(c.u) and cards.has(c.u):
+			var v: CardView = cards[c.u]
+			if v.position.x + v.size.x / 2 < x:
+				n += 1
+	return n
+
+func _can_drop_data(_p: Vector2, d) -> bool:
+	return d is Dictionary and d.has("uids")
+
+func _drop_data(p: Vector2, d) -> void:
+	drop_at(p, d)
+
+func drop_at(p: Vector2, d: Dictionary) -> void:
+	if not mine():
+		table.drop_on_player(pid, d)
+		return
+	if d.zone == "bf":
+		Game.put_at(d.uids, (p - rows_rect.position) / rows_rect.size)
+		return
+	var row := row_at(p.y)
+	if d.zone != "bf":
+		# al jugarla va a su fila natural, salvo que se suelte aposta en otra
+		var f := Game.find(d.uids[0])
+		if not f.is_empty() and Game.default_row(f[2]) == 2:
+			row = 2
+		elif row == 2 and not f.is_empty():
+			row = Game.default_row(f[2])
+	Game.move(d.uids, "bf", {"row": row, "index": index_at(p.x, row, d.uids)})
