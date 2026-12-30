@@ -257,6 +257,23 @@ func obey(e: Dictionary) -> void:
 				if s.kind == "" and l.size() > 0:
 					move(l, "gy", {"quiet": true})
 				say("ve contrarrestada %s." % tag(s))
+		"mktoken":
+			add_token("", str(e.x.get("n", "Ficha")).left(30), clampi(int(e.n), 1, 20), e.x)
+		"extop":
+			top_to(int(e.n), "ex")
+		"blink":
+			for u in mine.call(e.u):
+				move([u], "ex", {"quiet": true})
+				if not find(u).is_empty():
+					move([u], "bf", {"put": true, "tapped": true} if e.get("tap", false) else {"put": true})
+		"exgy":
+			var l: Array = e.u.filter(func(u): return not find(u).is_empty() and find(u)[0] == "gy")
+			if l.size() > 0:
+				move(l, "ex")
+		"takegy":
+			for u in e.u:
+				if not find(u).is_empty() and find(u)[0] == "gy":
+					give(u, e.who, "gy")
 		"tap":
 			var l: Array = mine.call(e.u)
 			if l.size() > 0:
@@ -484,9 +501,22 @@ func set_hold(on: bool) -> void:
 func holding() -> Array:
 	return players().filter(func(p): return state(p).get("hold", false) and (p == pid or online(p)))
 
-## Tiempo para reaccionar. Contra la IA solo es para verlo.
+## Tiempo para reaccionar. Lo que lanzas tú contra la IA solo es para verlo.
 func stack_wait() -> float:
-	return 2.2 if Net.local else 6.0
+	var l := stack_all()
+	if Net.local and l.size() > 0 and not is_bot(l[-1].p):
+		return 1.8
+	return float(table.get("wait", 15))
+
+## "Por mí, sigue": si lo dicen todos los demás, no hace falta esperar.
+func set_pass(id: String) -> void:
+	me["pass"] = id
+	me["hold"] = false
+	_commit()
+
+func _all_pass(e: Dictionary) -> bool:
+	var l: Array = players().filter(func(p): return p != e.p and online(p) and not state(p).get("ai", false) and not state(p).get("dead", false))
+	return l.size() > 0 and l.all(func(p): return state(p).get("pass", "") == e.id)
 
 ## Espera a que se resuelva. Falso si la han contrarrestado.
 func resolved(id: String) -> bool:
@@ -502,13 +532,13 @@ func _stack_tick() -> void:
 		_stack_was = ""
 		return
 	var sg := ",".join(l.map(func(e): return e.id))
-	if me.get("hold", false) and now() - _hold_at > 60:
+	if me.get("hold", false) and now() - _hold_at > 180:
 		set_hold(false)
 	if sg != _stack_was or holding().size() > 0:
 		_stack_was = sg
 		stack_at = now()
 		return
-	if l[-1].p == pid and now() - stack_at > stack_wait():
+	if l[-1].p == pid and (now() - stack_at > stack_wait() or _all_pass(l[-1])):
 		unstack(l[-1].id)
 
 ## Acción propia que solo sirve para saber que un trigger ya está hecho.
@@ -640,7 +670,7 @@ func set_table(d: Dictionary) -> void:
 	_table_moved()
 
 func _turn_key() -> String:
-	return "%s/%d/%s" % [table.gid, int(table.turn), table.active]
+	return "%s/%d/%s" % [table.gid, int(table.turn), table.active] + ("+%d" % int(table.ext) if int(table.get("ext", 0)) > 0 else "")
 
 func _table_moved() -> void:
 	if table.on and me.ready and me.gid != table.gid:
@@ -648,10 +678,11 @@ func _table_moved() -> void:
 	var k := _turn_key()
 	if table.on and k != _last_turn:
 		_last_turn = k
-		if me.zones.bf.any(func(c): return c.has("tp") or c.has("tk") or c.has("bt")):
+		if me.zones.bf.any(func(c): return c.has("tp") or c.has("tk") or c.has("bt") or c.has("gt")):
 			for c in me.zones.bf:
 				c.erase("tp")
 				c.erase("bt")
+				c.erase("gt")
 				c.erase("tk")
 			_commit()
 		if table.active == pid and me.gid == table.gid and int(table.turn) > 0:
@@ -786,7 +817,7 @@ func _deal() -> void:
 		"zones": {"lib": [], "hand": [], "bf": [], "gy": [], "ex": [], "cmd": []}}, true)
 	me.merge(keep, true)
 	me["cmds"] = []
-	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold"]:
+	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "xt", "xc"]:
 		me.erase(k)
 	for c in deck.cards:
 		for i in int(c.q):
@@ -831,6 +862,8 @@ func undo() -> void:
 	var live: Array = me.get("stack", []).map(func(e): return e.id)
 	u["stack"] = u.get("stack", []).filter(func(e): return live.has(e.id))
 	me = u
+	if self == Game:
+		Purse.lost = 0
 	W.restore(both[1])
 	if self == Game:
 		# en automático, lo que se deshace no se vuelve a hacer solo
@@ -880,7 +913,7 @@ func default_row(c: Dictionary) -> int:
 	return 2 if en.contains("Land") else 1
 
 func is_creature(c: Dictionary) -> bool:
-	if c.has("u") and Aura.becomes(c).has("creature"):
+	if c.has("bp") or c.has("bt") or c.has("u") and Aura.becomes(c).has("creature"):
 		return true
 	return default_row({"s": c.s, "f": c.get("f", 0), "fd": c.get("fd", false)}.merged({"x": c.x} if c.has("x") else {})) == 0
 
@@ -968,6 +1001,14 @@ func set_fx(uid: String, fx: Dictionary) -> void:
 	act("change")
 
 ## Cambio de fuerza y resistencia que no se va al acabar el turno.
+## Tipo de criatura elegido para esta carta.
+func set_kin(uid: String, kin: String) -> void:
+	edit([uid], func(c):
+		if kin == "":
+			c.erase("ct")
+		else:
+			c["ct"] = kin, "elige %s para " % (kin.capitalize() if kin != "" else "ninguno") + "%s.")
+
 ## Cambia la fuerza y resistencia base. "bt" dura el turno; "bp", mientras siga en la mesa.
 func set_base(uids: Array, p: int, t: int, turn: bool) -> void:
 	edit(uids, func(c):
@@ -1007,6 +1048,8 @@ func _seek(c: Dictionary) -> void:
 func _enter(k: Dictionary, src: String, slow: Array, asks: Array) -> void:
 	if self != Game or me.mode == "manual" or not table.on or k.get("fd", false):
 		return
+	if Combat.text(k).contains("choose a creature type") and default_row(k) != 2:
+		asks.append([k.u, {"type": true}])
 	if src == "lib" and now() - seek_at < 90 and Combat.rx("onto the battlefield tapped").search(seek):
 		k.t = true
 		slow.append(tag(k))
@@ -1402,6 +1445,11 @@ func tap(uids: Array) -> void:
 			elif Purse.untapped(c):
 				spent.append(tag(c))
 		c.t = v)
+	if self == Game and v and Purse.eaten.size() > 0:
+		# Lotus Petal y parecidas: usarlas es sacrificarlas
+		var gone := Purse.eaten
+		Purse.eaten = []
+		move(gone, "gy", {"sac": true})
 	if spent.size() > 0 and table.on and not Purse.can_untap():
 		warn("endereza %s después de gastar su maná." % ", ".join(spent))
 	act("tap", uids.size())
@@ -1547,12 +1595,14 @@ func copy_card(src: Dictionary, count := 1) -> void:
 	sig({"e": "create", "cards": me.zones.bf.slice(-count).map(_pub)})
 	sig({"e": "enter", "cards": me.zones.bf.slice(-count).map(_pub)})
 
-func give(uid: String, to: String) -> void:
+func give(uid: String, to: String, from := "bf") -> void:
 	var f := find(uid)
-	if f.is_empty() or f[0] != "bf":
+	if f.is_empty() or f[0] != from:
 		return
 	var c: Dictionary = f[2]
-	me.zones.bf.remove_at(f[1])
+	me.zones[from].remove_at(f[1])
+	if from != "bf":
+		c["r"] = default_row(c)
 	undo_stack.clear()
 	var k := c.duplicate(true)
 	event({"t": "give", "to": to, "gid": me.gid, "card": k})
@@ -1657,12 +1707,34 @@ func set_phase(i: int) -> void:
 	if i >= PHASES.size():
 		pass_turn()
 		return
+	if self == Game and i == 4 and int(table.phase) > 4 and table.active == pid and me.mode != "manual":
+		# un combate por turno, salvo que algo dé otro
+		if int(me.get("xc", 0)) > 0:
+			me["xc"] = int(me.xc) - 1
+		elif not Purse._said().contains("additional combat"):
+			notice.emit("Ya has tenido tu combate este turno")
+			return
+	if i != 4 and int(table.phase) == 4 and table.active == pid:
+		_strike_people()
 	var again := i == int(table.phase) and i in [1, 4, 6] or i < int(table.phase) and i in [1, 4]
 	set_table({"phase": i, "x": int(table.get("x", 0)) + (1 if again else 0)})
 	if again:
 		say("hace otro %s." % ["", "mantenimiento", "", "", "combate", "", "paso final"][i])
 	if i > 4 and table.active == pid:
 		_end_attack()
+
+## Al acabar el combate, a cada persona atacada le sale su ventana de bloqueos y daño.
+var struck := {}
+func _strike_people() -> void:
+	if self != Game or me.mode == "manual":
+		return
+	var by := {}
+	for c in me.zones.bf:
+		if c.has("atk") and not is_bot(c.atk) and others.has(c.atk) and online(c.atk):
+			by[c.atk] = by.get(c.atk, []) + [c.u]
+	for p in by:
+		struck[p] = now()
+		tell(p, {"act": "attack", "u": by[p]}, "ask")
 
 func _end_attack() -> void:
 	if not me.zones.bf.any(func(c): return c.has("atk")):
@@ -1679,6 +1751,8 @@ func pass_turn() -> void:
 		notice.emit("Es el turno de %s." % pname(table.active))
 		return
 	if table.active == pid:
+		if int(table.phase) == 4:
+			_strike_people()
 		_end_attack()
 	var o: Array = table.order
 	var i := o.find(table.active)
@@ -1692,6 +1766,12 @@ func pass_turn() -> void:
 			break
 	if o[i] == table.active and turn == int(table.turn):
 		turn += 1
+	if table.active == pid and int(me.get("xt", 0)) > 0:
+		# turno extra: vuelve a tocarle
+		me["xt"] = int(me.xt) - 1
+		set_table({"active": pid, "phase": 0, "turn": int(table.turn), "ext": int(table.get("ext", 0)) + 1})
+		say("juega un turno extra.")
+		return
 	set_table({"active": o[i], "phase": 0, "turn": turn})
 	say("pasa el turno a %s." % pname(o[i]))
 

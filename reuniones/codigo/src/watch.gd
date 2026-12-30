@@ -15,6 +15,8 @@ var top := 0              # fase más avanzada de este turno
 var cache := {}
 var counts := {}          # por turno: hechizos y robos de cada jugador
 var combat_seen := false  # ya se ha atacado en este combate
+var amt := 0
+var strikers := {}         # atacante -> a quién, hasta que se cuente su daño
 var fired := {}           # triggers de "una vez por turno" ya vistos
 
 const ANYONE := ["hurt", "remove", "discard", "mill"]
@@ -94,6 +96,8 @@ func text_of(p: Dictionary) -> String:
 	if f.is_empty():
 		return ""
 	var c: Dictionary = f[2]
+	if int(p.i) >= 100:
+		return str(c.get("gt", ""))
 	var fc := Cards.face(c.s, int(c.get("f", 0)))
 	var es: PackedStringArray = str(fc.get("text", "")).split("\n")
 	var en: PackedStringArray = str(fc.get("or", "")).split("\n")
@@ -104,6 +108,10 @@ func text_of(p: Dictionary) -> String:
 func triggers(c: Dictionary) -> Array:
 	if c.get("fd", false) or c.get("s", "") == "":
 		return []
+	if c.has("gt") and not c.has("_gt"):
+		# habilidad prestada hasta final de turno
+		var own: Array = triggers(c.merged({"_gt": true}))
+		return own + parse(str(c.gt), str(c.n)).map(func(q): return q.merged({"i": 100 + q.i}, true))
 	var fi := int(c.get("f", 0))
 	var key := "%s/%d" % [c.s, fi]
 	if cache.has(key):
@@ -148,14 +156,24 @@ static func parse(oracle: String, card_name: String) -> Array:
 		for k in range(i + 1, all.size()):
 			if not all[k].begins_with("•"):
 				break
-			eff += " " + all[k].to_lower()
+			eff += " " + me.sub(all[k].replace(card_name, "~"), "~", true).to_lower()
 		var kinds := effects(eff)
 		if RegEx.create_from_string("(that player|they|its controller)( may)? draws?").search(eff):
 			kinds.erase("draw")  # roba otro, no tú
 		if eff.contains(" add ") and kinds.is_empty() and evs.all(func(e): return e.e == "phase"):
 			kinds.append("mana")
-		if evs.size() > 0 and kinds.size() > 0:
-			out.append({"i": i, "eff": eff, "evs": evs, "kinds": kinds, "once": eff.contains("only once each turn"), "need": _need(eff),
+		if raw_cond.contains("becomes tapped") and eff.contains("damage to you"):
+			continue   # City of Brass: ya se quita al girarla
+		if Combat.rx("taps? .*for mana|tapped for mana").search(raw_cond):
+			continue   # eso ya lo suma el maná flotante
+		if eff.contains("add ") and kinds.is_empty():
+			kinds.append("mana")
+		# lo que no se sabe si ha saltado o si se ha hecho no avisa, pero se puede hacer a mano
+		var quiet := kinds.is_empty() or kinds == ["mana"] and not evs.all(func(e): return e.e == "phase")
+		if kinds.is_empty():
+			kinds.append("other")
+		if eff.strip_edges() != "":
+			out.append({"i": i, "quiet": quiet, "ct": raw_cond.contains("chosen type"), "eff": eff, "evs": evs, "kinds": kinds, "once": eff.contains("only once each turn"), "need": _need(eff),
 				"when": eff.strip_edges() if eff.strip_edges().begins_with("if ") else "",
 				"cmd": low.contains("in the command zone"), "gy": low.contains("~ from your graveyard") or low.contains("~ is in your graveyard")})
 	return out
@@ -319,8 +337,15 @@ static func condition(c: String, raw: String) -> Array:
 		return [{"e": "lose", "who": "me" if c.begins_with("you") else "opp"}]
 	if c.contains("combat damage to") and (c.contains("player") or c.contains("opponent")):
 		return [{"e": "hit", "self": c.begins_with("~") and not others, "worn": worn, "f": f}]
-	if c.begins_with("you discard"):
-		return [{"e": "discard", "who": "me"}]
+	if c.contains("discards a") or c.begins_with("you discard"):
+		var dw := {"e": "discard", "who": "me" if c.begins_with("you") else ("opp" if c.contains("opponent") else "any")}
+		if f.types.size() > 0:
+			dw["f"] = f
+		return [dw]
+	if c.contains("into a graveyard from anywhere") and c.begins_with("~"):
+		return [{"e": "dies", "self": true}, {"e": "togy", "who": "me", "self": true, "f": f}]
+	if c == "enchanted creature deals damage to an opponent" or c == "enchanted creature deals damage to a player":
+		return [{"e": "hit", "self": false, "worn": true, "f": f}]
 	if c.begins_with("you attack") and not RegEx.create_from_string(" with (two|three|four|five)").search(c):
 		return [{"e": "attack", "you": true}]
 	if c.contains("dealt damage") or c.contains("deals ") or c.contains("becomes") or c.contains("is tapped") or c.contains("exiled") or c.contains("alone"):
@@ -346,7 +371,7 @@ func _types(c: Dictionary) -> String:
 	if c.get("fd", false):
 		return "Creature"
 	var t: String = Cards.db.get(c.s, {}).get("type", "")
-	return t.split("//")[mini(int(c.get("f", 0)), t.split("//").size() - 1)]
+	return Lands.typed(c, t.split("//")[mini(int(c.get("f", 0)), t.split("//").size() - 1)])
 
 func _fits(f: Dictionary, c: Dictionary, who: String, src: Dictionary) -> bool:
 	if f.other and c.u == src.u:
@@ -399,7 +424,14 @@ func _count(noun: String, who := "") -> int:
 func _holds(t: String) -> bool:
 	if t == "":
 		return true
-	var c := t.substr(3, maxi(0, t.find(",") - 3))
+	var r = known(t.substr(3, maxi(0, t.find(",") - 3)))
+	return r if r != null else true
+
+## Verdadero o falso si se puede saber mirando la mesa; null si no.
+func known(c: String) -> Variant:
+	var ro := RegEx.create_from_string("^you roll(?:ed)? (?:an? )?(\\d+) or higher").search(c)
+	if ro and counts.has("roll"):
+		return int(counts.roll) >= int(ro.get_string(1))
 	var m := RegEx.create_from_string("^you control (an?|one|two|three|four|five|six|seven|eight|nine|ten|twenty) or more (other )?([a-z ]+)$").search(c)
 	if m:
 		return _count(m.get_string(3)) - (1 if m.get_string(2) != "" else 0) >= NUM[m.get_string(1)]
@@ -425,7 +457,20 @@ func _holds(t: String) -> bool:
 		return Game.me.zones.hand.is_empty()
 	if c.begins_with("you control your commander") or c.begins_with("you control a commander"):
 		return Game.me.zones.bf.any(func(q): return q.get("cm", false))
-	return true
+	m = RegEx.create_from_string("^you gained (\\d+) or more life").search(c)
+	if m and counts.get("gained", 0) == 0:
+		return false
+	if c == "it's your turn":
+		return Game.table.active == Game.pid
+	if c == "it's not your turn":
+		return Game.table.active != Game.pid
+	if c.contains("the monarch") and c.begins_with("you're"):
+		return Game.me.monarch
+	m = RegEx.create_from_string("^(~|it) is (tapped|untapped)").search(c)
+	m = RegEx.create_from_string("^you control an? ([a-z ]+)$").search(c)
+	if m and not c.contains(" with "):
+		return _count(m.get_string(1)) > 0
+	return null
 
 func _side(w: String, who: String) -> bool:
 	return w == "any" or (w == "me") == (who == Game.pid)
@@ -466,9 +511,12 @@ func happened(who: String, e: Dictionary) -> void:
 	if kind == "life":
 		if int(e.n) < 0:
 			_credit("hurt", 99, who)
-			if Game.me.zones.bf.any(func(c): return c.get("atk", "") == who):
+			if strikers.values().has(who):
 				_credit("pump", 99, Game.pid)
-				_fire("hit", who, {"to": who})
+				_fire("hit", who, {"to": who, "n": absi(int(e.n)) if strikers.values().count(who) == 1 else 0})
+				for u in strikers.keys():
+					if strikers[u] == who:
+						strikers.erase(u)
 			_fire("lose", who, {})
 		else:
 			_credit("gain", 99, who)
@@ -478,6 +526,7 @@ func happened(who: String, e: Dictionary) -> void:
 	elif kind == "level":
 		_fire(kind, who, {"c": e.c, "lv": e.lv})
 	elif kind == "roll":
+		counts["roll"] = e.v.max() if e.v is Array and e.v.size() > 0 else int(e.v)
 		_fire(kind, who, {"v": e.v})
 	elif kind in ["search", "cycle"]:
 		_fire(kind, who, {})
@@ -518,6 +567,8 @@ func happened(who: String, e: Dictionary) -> void:
 				_fire("leave", who, {"c": c, "all": e.cards})
 		if kind == "attack":
 			if mine:
+				for c in e.get("cards", []):
+					strikers[c.u] = e.get("to", "")
 				counts["attacked"] = 1
 			if not combat_seen:
 				_fire("attack", who, {"you": true, "to": e.get("to", "")})
@@ -567,12 +618,17 @@ func _fire(kind: String, who: String, d: Dictionary) -> void:
 		if muted.has(s.n):
 			continue
 		for t in triggers(s):
+			if t.get("quiet", false) and Game.me.mode != "auto":
+				continue
 			if i >= here and i < gy0 and not t.cmd or i >= gy0 and not t.gy:
 				continue
 			if i < here and t.gy and not t.evs.any(func(e): return e.has("self")):
 				continue
+			if t.get("ct", false) and (not d.has("c") or not _types(d.c).to_lower().contains(str(s.get("ct", "?")))):
+				continue
 			for ev in t.evs:
 				if ev.e == kind and _holds(t.when) and _match(ev, kind, who, d, s):
+					amt = int(d.get("n", 0))
 					_add(s, t if times == 1 else t.merged({"need": t.need * times, "times": times}, true), who, kind)
 					break
 
@@ -585,7 +641,7 @@ func _match(ev: Dictionary, kind: String, who: String, d: Dictionary, s: Diction
 		"draw":
 			return _side(ev.who, who) and not (ev.extra and d.first)
 		"gain", "lose", "discard", "land", "cast2", "draw2", "cast1n", "search", "cycle", "attacked":
-			return not ev.has("who") or _side(ev.who, who)
+			return (not ev.has("who") or _side(ev.who, who)) and (not ev.has("f") or not d.has("c") or _fits(ev.f.merged({"who": "any"}, true), d.c, who, s))
 		"create", "sac", "togy", "fromgy", "tapped", "counter":
 			if not _side(ev.who, who) or ev.get("lib", false) and not d.lib:
 				return false
@@ -602,7 +658,7 @@ func _match(ev: Dictionary, kind: String, who: String, d: Dictionary, s: Diction
 			return _fits(ev.f, d.c, Game.pid, s)
 		"hit":
 			for c in Game.me.zones.bf:
-				if c.get("atk", "") == d.to and who != Game.pid:
+				if strikers.get(c.u, "") == d.to and who != Game.pid:
 					if ev.self and c.u == s.u or ev.worn and s.get("a", "") == c.u:
 						return true
 					if not ev.self and not ev.worn and _fits(ev.f, c, Game.pid, s):
@@ -630,7 +686,7 @@ func _add(s: Dictionary, t: Dictionary, who: String, kind: String) -> void:
 		if fired.has(s.u + str(t.i)):
 			return
 		fired[s.u + str(t.i)] = true
-	pend.append({"u": s.u, "i": t.i, "kinds": t.kinds, "missed": false, "stamp": "", "from": who, "phase": kind == "phase", "born": kind, "need": t.need, "times": int(t.get("times", 1))})
+	pend.append({"u": s.u, "i": t.i, "kinds": t.kinds, "missed": false, "stamp": "", "from": who, "phase": kind == "phase", "born": kind, "need": t.need, "times": int(t.get("times", 1)), "quiet": t.get("quiet", false), "amt": amt})
 
 ## Da por pasados los triggers abiertos que no se han visto hacer.
 func _close(which: Callable) -> void:
@@ -651,6 +707,9 @@ func _close(which: Callable) -> void:
 		if done:
 			pend.erase(p)
 		else:
+			if p.get("quiet", false):
+				pend.erase(p)
+				continue
 			p.missed = true
 			p.stamp = Game._turn_key()
 
@@ -690,6 +749,7 @@ func table_moved() -> void:
 		_close(all)
 		_through(maxi(from, top) + 1, 7, last.active)
 		top = now.phase
+		strikers = {}
 		pend = pend.filter(func(p): return not old.has(p))
 		credits = []
 		counts = {}

@@ -90,36 +90,78 @@ static func made(a: String) -> Array:
 
 ## Qué maná da girar esta carta: {get, cost, gone} o vacío.
 static func source(c: Dictionary) -> Dictionary:
-	if c.get("fd", false):
+	var l := options(c)
+	if l.is_empty():
 		return {}
+	if force >= 0 and force < l.size():
+		return l[force]
+	# la que más deja, de las que se pueden pagar ahora
+	var best: Dictionary = {}
+	var top := -999
+	for o in l:
+		var d := parse(o.cost)
+		var v: int = (o.get.size() - d.gen - d.pips.size()) * 10 - int(o.get("life", 0)) - (100 if o.gone else 0)
+		if o.cost != "" and int(solve(d, keys()).miss) > 0:
+			v -= 200
+		if v > top:
+			top = v
+			best = o
+	return best
+
+static var force := -1   # la opción elegida en el menú de la carta
+
+## Todas las formas de sacar maná girando esta carta: [{get, cost, life, gone, pain}]
+static func options(c: Dictionary) -> Array:
+	if c.get("fd", false):
+		return []
 	var ty := Watch._types(c)
-	var t := Combat.text(c)
 	if ty.contains("Treasure") or str(c.n) in ["Treasure", "Tesoro"]:
-		return {"get": [ANY], "cost": "", "gone": true}
-	var best := {}
+		return [{"get": [ANY], "cost": "", "gone": true}]
+	var t := Lands.text(c)
+	var o: Array = []
 	var cols := {}
-	for m in Combat.rx("(?:^|\\n)([^\\n:]*?)\\{t\\}([^\\n:]*): add ([^.\\n]*)").search_all(t):
+	var sore := {}   # colores que solo salen perdiendo vida
+	for m in Combat.rx("(?:^|\\n)([^\\n:]*?)\\{t\\}([^\\n:]*): add ([^.\\n]*)([^\\n]*)").search_all(t):
+		var before := m.get_string(1) + m.get_string(2)
 		var pay := ""
-		for s in Combat.rx("\\{[^}t]+\\}").search_all(m.get_string(1) + m.get_string(2)):
+		for s in Combat.rx("\\{[^}t]+\\}").search_all(before):
 			pay += s.get_string(0).to_upper()
 		var got := made(m.get_string(3))
+		# las de Urza dan más si están las tres
+		var urza := Combat.rx("if you control an urza's ([a-z-]+) and an urza's ([a-z-]+), add ((?:\\{c\\})+) instead").search(m.get_string(4))
+		if urza and [1, 2].all(func(k): return Game.me.zones.bf.any(func(q): return Watch._types(q).to_lower().contains(urza.get_string(k)))):
+			got = made(urza.get_string(3))
 		if got.is_empty():
 			continue
-		var one := {"get": got, "cost": pay, "gone": (m.get_string(1) + m.get_string(2)).contains("sacrifice")}
-		if pay == "" and got.size() == 1 and not one.gone:
+		var life := 0
+		var lm := Combat.rx("pay (\\d+) life").search(before)
+		if lm == null:
+			lm = Combat.rx("deals (\\d+) damage to you").search(m.get_string(4))
+		if lm:
+			life = int(lm.get_string(1))
+		var gone: bool = before.contains("sacrifice")
+		if pay == "" and got.size() == 1 and not gone:
 			for k in got[0]:
-				cols[k] = true
-		if best.is_empty() or (best.cost != "" and pay == "") or (best.cost == "") == (pay == "") and got.size() > best.get.size():
-			best = one
-	if cols.size() > 0 and (best.get.size() == 1 or best.cost != ""):
-		best = {"get": [_key(cols)], "cost": "", "gone": false}
-	if best.is_empty() and ty.contains("Land"):
-		for b in [["Plains", "W"], ["Island", "U"], ["Swamp", "B"], ["Mountain", "R"], ["Forest", "G"]]:
-			if ty.contains(b[0]):
-				cols[b[1]] = true
-		if cols.size() > 0:
-			best = {"get": [_key(cols)], "cost": "", "gone": false}
-	return best
+				if life > 0:
+					sore[k] = life
+				else:
+					cols[k] = true
+			continue
+		o.append({"life": life, "get": got, "cost": pay, "gone": gone})
+	if cols.size() > 0:
+		# con salida gratis y otra que duele: la "p" marca que usar el color cuesta vida
+		var hurts: bool = sore.keys().any(func(k): return not cols.has(k))
+		o.push_front({"get": [_key(cols.merged(sore)) + ("p" if hurts else "")], "cost": "", "gone": false, "free": _key(cols)})
+	elif sore.size() > 0:
+		o.push_front({"get": [_key(sore)], "cost": "", "gone": false, "life": sore.values()[0]})
+	var tapd := Combat.rx("becomes tapped, (?:it|this land) deals (\\d+) damage to you").search(t)
+	for e in Lands.all():
+		if e.k == "only" and ty.contains("Land"):
+			o = [{"get": [e.v], "cost": "", "gone": false}]
+	if tapd:
+		for x in o:
+			x["life"] = int(tapd.get_string(1))
+	return o
 
 ## Maná que entra: primero paga lo que se debe.
 static func earn(l: Array) -> void:
@@ -133,22 +175,49 @@ static func earn(l: Array) -> void:
 			if int(s.miss) < int(d.miss):
 				d.got = s.used
 				d.miss = s.miss
+				_hurt(int(s.sting) - int(d.get("sting", 0)))
+				d["sting"] = s.sting
 				rest = s.rest
 		left.append_array(rest)
 	Game.me["owe"] = owed().filter(func(d): return int(d.miss) > 0)
 	_put(keys() + left)
 
+## Lo que añaden cartas como Crypt Ghast o Mirari's Wake al girar otra para maná.
+static func _extra(c: Dictionary, got: Array) -> Array:
+	var o: Array = []
+	var ty := Watch._types(c).to_lower()
+	for p in Game.players():
+		for q in Game.state(p).get("zones", {}).get("bf", []):
+			var tx := Combat.text(q)
+			if not tx.contains("for mana") and not tx.contains("for {c}"):
+				continue
+			for m in Combat.rx("whenever (you|a player) taps? an? ([a-z ]+?) for (?:mana|\\{c\\})[^,]*, (?:that player )?adds? ([^.]*)").search_all(tx):
+				if m.get_string(1) == "you" and p != Game.pid:
+					continue
+				var w := m.get_string(2)
+				if w.begins_with("nonland") and ty.contains("land") or w == "permanent" and not got.has("C"):
+					continue
+				if not w.contains("permanent") and not ty.contains(w):
+					continue
+				o.append_array([got[0]] if m.get_string(3).contains("any type") else made("add " + m.get_string(3)))
+	return o
+
 static func tapped(c: Dictionary) -> void:
 	var s := source(c)
+	force = -1
 	if s.is_empty():
 		return
+	if s.gone and Game.me.mode != "manual" and not Watch._types(c).contains("Treasure"):
+		eaten.append(c.u)
 	var got: Array = s.get
 	for q in Game.me.zones.bf:
 		if q.get("a", "") == c.u:
 			var m := Combat.rx("tapped for mana, its controller adds an additional ([^.]*)").search(Combat.text(q))
 			if m:
 				got = got + made(m.get_string(1))
-	c["mp"] = [got, Game._turn_key()]
+	got = got + _extra(c, got)
+	c["mp"] = [got, Game._turn_key(), int(s.get("life", 0))]
+	_hurt(int(s.get("life", 0)))
 	if s.cost != "":
 		owe(s.cost, 0, c, true)
 	earn(got)
@@ -179,6 +248,8 @@ static func untapped(c: Dictionary) -> bool:
 		if not back:
 			spent = true
 	_put(have)
+	if not spent and mp.size() > 2:
+		_hurt(-int(mp[2]))
 	return spent
 
 # ---------------------------------------------------------------- pagar
@@ -206,7 +277,10 @@ static func parse(cost: String) -> Dictionary:
 ## Reparte ese maná para pagar: {used, rest, miss}
 static func solve(d: Dictionary, have: Array) -> Dictionary:
 	var l := have.duplicate()
-	l.sort_custom(func(a, b): return a.length() < b.length() if a.length() != b.length() else a == "C" and b != "C")
+	l.sort_custom(func(a, b):
+		if a.ends_with("p") != b.ends_with("p"):
+			return b.ends_with("p")
+		return a.length() < b.length() if a.length() != b.length() else a == "C" and b != "C")
 	var who := {}   # maná -> símbolo que paga
 	for i in d.pips.size():
 		_match(i, d.pips, l, who, {})
@@ -221,7 +295,12 @@ static func solve(d: Dictionary, have: Array) -> Dictionary:
 			used.append(l[i])
 		else:
 			rest.append(l[i])
-	return {"used": used, "rest": rest, "miss": d.pips.size() - who.size() + gen}
+	# las tierras que duelen solo quitan vida si se usa su color
+	var sting := 0
+	for i in who:
+		if l[i].ends_with("p") and d.pips[who[i]] != "C":
+			sting += 1
+	return {"used": used, "rest": rest, "miss": d.pips.size() - who.size() + gen, "sting": sting}
 
 static func _match(i: int, pips: Array, l: Array, who: Dictionary, tried: Dictionary) -> bool:
 	for k in l.size():
@@ -250,8 +329,9 @@ static func owe(cost: String, more: int, c: Dictionary, sure: bool) -> void:
 	if d.x > 0:
 		rest = []   # la X se lleva todo lo que se haya girado
 	_put(rest)
+	_hurt(int(s.sting))
 	if int(s.miss) > 0 and sure:
-		owed().append({"id": Game._uid(), "n": c.n, "s": c.get("s", ""), "pips": d.pips, "gen": d.gen, "got": s.used, "miss": s.miss})
+		owed().append({"id": Game._uid(), "n": c.n, "s": c.get("s", ""), "pips": d.pips, "gen": d.gen, "got": s.used, "miss": s.miss, "sting": s.sting})
 
 static func auto() -> bool:
 	return Game.me.get("mode", "") == "auto"
@@ -315,6 +395,27 @@ static func suggest(d: Dictionary, what: Dictionary) -> Array:
 		return l
 	return []
 
+## Lo que se abarata sola: "cuesta {X} menos, donde X es...", afinidad... -1 si no se sabe.
+static func _own_off(c: Dictionary) -> int:
+	var t := Combat.text(c)
+	var n := 0
+	var m := Combat.rx("costs? \\{x\\} less to cast, where x is ([^.\\n]+)").search(t)
+	if m:
+		return More.value(m.get_string(1), c)
+	for q in Combat.rx("(?:this spell|~) costs? \\{(\\d+)\\} less to cast for each ([^.\\n]+)").search_all(t):
+		var v := More.value("the number of " + q.get_string(2), c)
+		if v < 0:
+			return -1
+		n += v * int(q.get_string(1))
+	for q in Combat.rx("affinity for ([a-z ]+)").search_all(t):
+		n += maxi(0, More.value("the number of " + q.get_string(1).strip_edges() + " you control", c))
+	for q in Combat.rx("(?:this spell|~) costs? \\{(\\d+)\\} less to cast if ([^.\\n]+)").search_all(t):
+		var h = Watch.known(q.get_string(2))
+		if h == null:
+			return -1
+		n += int(q.get_string(1)) if h else 0
+	return n
+
 ## Lo que cuesta lanzar esta carta ahora, con impuesto y rebajas.
 static func price(c: Dictionary, from: String) -> Dictionary:
 	var k: Dictionary = Cards.db.get(c.get("s", ""), {})
@@ -323,7 +424,7 @@ static func price(c: Dictionary, from: String) -> Dictionary:
 		cost = "{%d}" % int(k.cmc)
 	var d := parse(cost)
 	var tax := maxi(int(Game.me.tax.get(c.u, 0)), int(Game.me.get("cc", {}).get(c.u, 0))) * 2 if from == "cmd" else 0
-	d.gen = maxi(0, d.gen + tax - _off(c))
+	d.gen = maxi(0, d.gen + tax - _off(c) - maxi(0, _own_off(c)))
 	return d
 
 static func _tap_for(d: Dictionary, what: Dictionary) -> void:
@@ -336,7 +437,7 @@ static func _tap_for(d: Dictionary, what: Dictionary) -> void:
 	for c in l:
 		tapped(c)
 		c.t = true
-		if Watch._types(c).contains("Treasure"):
+		if Watch._types(c).contains("Treasure") and not eaten.has(c.u):
 			eaten.append(c.u)
 
 static func _mine() -> String:
@@ -349,6 +450,8 @@ static func _off(c: Dictionary) -> int:
 	for q in Game.me.zones.bf:
 		for m in Combat.rx("([^.\\n]*?)spells?[^.\\n]*? costs? \\{(\\d+)\\} less").search_all(Combat.text(q)):
 			var kinds: Array = ["creature", "artifact", "enchantment", "instant", "sorcery", "planeswalker"].filter(func(k): return m.get_string(1).contains(k))
+			if q.has("ct") and m.get_string(0).contains(str(q.ct)) and not ty.contains(str(q.ct)):
+				continue
 			if kinds.is_empty() or kinds.any(func(k): return ty.contains(k)):
 				n += int(m.get_string(2))
 	return n
@@ -382,7 +485,10 @@ static func cast(c: Dictionary, from: String) -> void:
 			Game.me.tax[c.u] = int(tax / 2.0) + 1
 		Game.me["cc"] = n
 	var sure: bool = not back and Combat.rx(OTHER).search(t) == null and Combat.rx("without paying|rather than pay").search(_said()) == null and not cost.contains("//") and not str(k.get("n", "")).contains(" // ")
-	owe(cost, tax - _off(c), c, sure and not other)
+	var cut := _own_off(c)
+	if cut >= 0 and t.contains("less to cast") and Combat.rx(OTHER).search(Combat.rx("[^.\\n]*less to cast[^.\\n]*|affinity for [a-z]+").sub(t, "", true)) == null and not back:
+		sure = true
+	owe(cost, tax - _off(c) - maxi(0, cut), c, sure and not other)
 	var ty := str(k.get("type", ""))
 	if not my_turn() and not ty.contains("Instant") and not t.contains("flash") and not _said().contains("flash") and not _said().contains("any time you could cast an instant"):
 		Game.warn("lanza %s fuera de su turno, y no es de velocidad de instantáneo." % Game.tag(c))
@@ -467,8 +573,23 @@ static func _report(which: Array) -> void:
 		since.erase(d.id)
 		Game.warn("ha usado %s sin pagar %d de maná." % [Game.tag(d), int(d.miss)])
 
+static var lost := 0     # vida perdida por las tierras, para contarla de una vez
+static var lost_at := 0.0
+
+static func _hurt(n: int) -> void:
+	if n == 0 or Game.me.mode == "manual":
+		return
+	Game.me.life = int(Game.me.life) - n
+	lost += n
+	lost_at = Game.now()
+
 static func tick() -> void:
 	var t := Game.now()
+	if lost != 0 and t - lost_at > 0.6:
+		var n := lost
+		lost = 0
+		Game.say("%s %d vidas por su maná (tiene %d)." % ["pierde" if n > 0 else "recupera", absi(n), int(Game.me.life)])
+		Game.sig({"e": "life", "n": -n})
 	for d in owed():
 		if not since.has(d.id):
 			since[d.id] = t

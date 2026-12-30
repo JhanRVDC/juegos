@@ -6,7 +6,7 @@ static func text(c: Dictionary) -> String:
 	if c.has("x"):
 		return str(c.x.get("text", "")).to_lower()
 	var f := Cards.face(str(c.get("s", "")), int(c.get("f", 0)))
-	return str(f.get("or", f.get("text", ""))).to_lower()
+	return Kin.fill(c, str(f.get("or", f.get("text", ""))).to_lower())
 
 static var _rx := {}
 static func rx(p: String) -> RegEx:

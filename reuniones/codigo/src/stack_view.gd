@@ -21,8 +21,12 @@ func _ready() -> void:
 	hold = UI.button("Esperad, respondo", func(): Game.set_hold(not Game.me.get("hold", false)), true)
 	go = UI.button("Resolver ya", func():
 		var l := Game.stack_all()
-		if l.size() > 0 and l[-1].p == Game.pid:
-			Game.unstack(l[-1].id))
+		if l.is_empty():
+			return
+		if l[-1].p == Game.pid:
+			Game.unstack(l[-1].id)
+		else:
+			Game.set_pass(l[-1].id))
 	for b in [hold, go]:
 		b.focus_mode = FOCUS_NONE
 		b.add_theme_font_size_override("font_size", 15)
@@ -64,7 +68,8 @@ func sync() -> void:
 	var y := 34 + (l.size() - 1) * step + h + 10
 	var wait := Game.holding()
 	hold.text = "Ya está, seguid" if Game.me.get("hold", false) else "Esperad, respondo"
-	go.visible = l[-1].p == Game.pid and wait.is_empty() and not Net.local
+	go.text = "Resolver ya" if l[-1].p == Game.pid else "Vale, sigue"
+	go.visible = wait.is_empty() and Game.me.get("pass", "") != l[-1].id
 	for b in [hold, go]:
 		b.reset_size()
 	hold.position = Vector2(size.x - 14 - hold.size.x, y + 20)

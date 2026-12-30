@@ -8,6 +8,7 @@ const KW := [["flying", "Volar"], ["haste", "Prisa"], ["trample", "Arrollar"], [
 	["deathtouch", "Toque mortal"], ["first strike", "Dañar primero"], ["double strike", "Dañar dos veces"], ["menace", "Amenaza"], ["reach", "Alcance"],
 	["hexproof", "Antimaleficio"], ["indestructible", "Indestructible"], ["infect", "Infectar"], ["shroud", "Velo"]]
 const ODD := {"elves": "elf", "wolves": "wolf", "dwarves": "dwarf", "zombies": "zombie", "faeries": "faerie", "allies": "ally", "mercenaries": "mercenary", "myr": "myr", "merfolk": "merfolk", "eldrazi": "eldrazi", "samurai": "samurai", "pegasi": "pegasus", "fungi": "fungus", "octopuses": "octopus", "phoenixes": "phoenix", "sphinxes": "sphinx", "lammasu": "lammasu"}
+const ODDER := ["tapped", "untapped", "attacking", "blocking", "blocked", "unblocked", "modified", "enchanted", "equipped", "multicolored", "monocolored", "colorless", "face-down", "historic", "commander", "commanders", "goaded", "of", "the", "chosen", "type", "color", "with", "that", "your", "team", "suspected", "saddled", "paired", "kicked", "basic", "snow", "outlaw", "outlaws", "each", "all", "other"]
 const COL := {"white": "W", "blue": "U", "black": "B", "red": "R", "green": "G"}
 
 static var _text := {}
@@ -74,6 +75,9 @@ static func parse(t: String) -> Array:
 						e.need.append("token")
 					elif w == "nontoken" or w in ["legendary", "artifact"] or COL.has(w):
 						e.need.append(w)
+					elif noun.contains("creature") and not w in ODDER and not w.begins_with("non") and w.length() > 2:
+						# "other goblin creatures you control"
+						e.need.append(More.one(w))
 					elif w.ends_with("s") and w.length() > 3:
 						e.need.append(w.left(-1))
 					else:

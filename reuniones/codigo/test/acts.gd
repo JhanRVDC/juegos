@@ -19,7 +19,7 @@ func pick(n := 0):
 	return false
 func res(c: Dictionary, i := 0):
 	var q: Array = Watch.triggers(c); if q.size() <= i: print("FAIL sin trigger ", c.n); return
-	t.resolve_trigger(c, {"u": c.u, "i": q[i].i}); await w(1.0)
+	t.resolve_trigger(c, {"u": c.u, "i": q[i].i}); await w(.6); await press("No han pagado"); await press("They didn't pay"); await w(.8)
 func _ready():
 	await w(1); main = get_parent()
 	if Cards.list_decks().size() < 2:
@@ -47,7 +47,7 @@ func _ready():
 	Game.profile.mode = "ayudas"; Game.set_me({"mode": "ayudas"}); Watch.reset(); await w(.2); var ar: Dictionary = Game.me.zones.bf.filter(func(c): return c.n == "Phyrexian Arena")[0]
 	Watch.pend.append({"u": ar.u, "i": Watch.triggers(ar)[0].i, "kinds": ["draw"], "missed": true, "stamp": "", "from": Game.pid, "phase": true, "born": "phase", "need": 1, "times": 2}); Watch.updated.emit(); await w(.3)
 	var it: Array = t._trigger_items(ar); print("   menú: ", it[0][0]); h = Game.me.zones.hand.size(); it[0][1].call(); await w(1.2); ok(Game.me.zones.hand.size() == h + 2 and Watch.missed(ar.u).is_empty(), "resolver desde el menú: dos veces, y se quita el aviso")
-	var odd = await add("Dualcaster Mage"); await res(odd); ok(t.get_children().any(func(c): return c is ColorRect and c.visible and c != t.bar_bg and not c.is_queued_for_deletion()), "el que no entiende lo enseña"); await press("Cerrar")
+	var odd = await add("Sylvan Library"); t._carry(odd, "haz una cosa que no existe.", "Texto de la carta"); await w(.5); ok(t.get_children().any(func(c): return c is ColorRect and c.visible and c != t.bar_bg and not c.is_queued_for_deletion()), "el que no entiende lo enseña"); await press("Cerrar")
 	# montones
 	var b = t.boards[Game.pid]; for i in 3: await res(tith)
 	await Game.add_token(Game.me.zones.bf.filter(func(c): return c.n in ["Treasure", "Tesoro"])[0].s, "Treasure", 12); await w(.8)

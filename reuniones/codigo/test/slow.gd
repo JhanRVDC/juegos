@@ -1,6 +1,8 @@
 extends "res://test/purse.gd"
 func hand(n): return await add(n, "hand")
 func is_t(c) -> bool: return Game.find(c.u)[2].t
+func fadd0(c): Game.me.zones.bf.erase(c); Game._commit(); foe.me.zones.bf.append(c); foe._commit(); await w(.6)
+var foe
 func _ready():
 	await w(1); main = get_parent(); await decks(); var ds := Cards.list_decks(); Game.profile["mode"] = "ayudas"; main.start_solo(ds[0], [{"name": "Rufo", "deck": ds[1]}], 3, 5.0); await w(3); Net.paused = true; t = main.screen
 	Game.set_table({"active": Game.pid, "on": true}); await turn(5); var c
@@ -13,8 +15,30 @@ func _ready():
 	c = await hand("Breeding Pool"); var life := int(Game.me.life); t.play([c.u]); await w(.3); await shot("sl1"); await press("Pay 2"); await press("Pagar 2"); ok(int(Game.me.life) == life - 2 and not is_t(c), "shock pagando 2")
 	c = await hand("Breeding Pool"); t.play([c.u]); await w(.3); await press("Let it"); await press("Que entre"); ok(is_t(c), "shock sin pagar: girada")
 	c = await hand("Grizzly Bears"); t.play([c.u]); ok(not is_t(c), "una criatura normal, enderezada")
-	var foe = Net.peers.values()[0]; var au = await add("Authority of the Consuls"); Game.me.zones.bf.erase(au); foe.me.zones.bf.append(au); foe._commit(); await w(.6); c = await hand("Grizzly Bears"); t.play([c.u]); ok(is_t(c), "con Authority of the Consuls rival: girada"); foe.me.zones.bf.erase(au); foe._commit(); await w(.6)
+	foe = Net.peers.values()[0]; var au = await add("Authority of the Consuls"); Game.me.zones.bf.erase(au); foe.me.zones.bf.append(au); foe._commit(); await w(.6); c = await hand("Grizzly Bears"); t.play([c.u]); ok(is_t(c), "con Authority of the Consuls rival: girada"); foe.me.zones.bf.erase(au); foe._commit(); await w(.6)
 	var cu = await hand("Cultivate"); var isl = await add("Island", "lib"); t.play([cu.u]); Game.move([isl.u], "bf", {"put": true}); ok(is_t(isl), "Cultivate a mano: la tierra entra girada")
-	var ev = await add("Evolving Wilds"); isl = await add("Island", "lib"); t.use_ability(ev, Resolver.abilities(ev)[0]); await w(1); Game.move([isl.u], "bf", {"put": true}); ok(is_t(isl), "Evolving Wilds con clic derecho: girada"); t.browser.root.queue_free(); await w(.5)
-	var fe = await add("Misty Rainforest"); isl = await add("Island", "lib"); t.use_ability(fe, Resolver.abilities(fe)[0]); await w(1); Game.move([isl.u], "bf", {"put": true}); ok(not is_t(isl), "Misty Rainforest: enderezada"); t.browser.root.queue_free(); await w(.5)
-	Game.undo(); Game.set_mode("manual"); c = await hand("Simic Guildgate"); t.play([c.u]); ok(not is_t(c), "en manual no se toca"); Game.profile["mode"] = "ayudas"; print("FIN"); get_tree().quit()
+	var ev = await add("Evolving Wilds"); isl = await add("Island", "lib"); t.use_ability(ev, Resolver.abilities(ev)[0]); await w(1); Game.move([isl.u], "bf", {"put": true}); ok(is_t(isl), "Evolving Wilds con clic derecho: girada"); await press("Ninguna"); await press("None"); await w(.6)
+	var fe = await add("Misty Rainforest"); isl = await add("Island", "lib"); t.use_ability(fe, Resolver.abilities(fe)[0]); await w(1); Game.move([isl.u], "bf", {"put": true}); ok(not is_t(isl), "Misty Rainforest: enderezada"); await press("Ninguna"); await press("None"); await w(.6)
+	Game.undo(); Purse.empty(); Game.me["owe"] = []; life = int(Game.me.life)
+	c = await add("Ancient Tomb"); Game.tap([c.u]); ok(int(Game.me.life) == life - 2 and pool() == {"C": 2}, "Ancient Tomb: 2 de maná y 2 vidas"); Game.tap([c.u]); ok(int(Game.me.life) == life and pool().is_empty(), "si la enderezas sin usarla, las recuperas")
+	c = await add("Mana Confluence"); Game.tap([c.u]); ok(int(Game.me.life) == life - 1, "Mana Confluence: 1"); Purse.empty(); life = int(Game.me.life)
+	c = await add("City of Brass"); Game.tap([c.u]); ok(int(Game.me.life) == life - 1, "City of Brass: 1"); Purse.empty(); life = int(Game.me.life)
+	c = await add("Horizon Canopy"); Game.tap([c.u]); ok(int(Game.me.life) == life - 1, "Horizon Canopy: 1"); Purse.empty(); life = int(Game.me.life)
+	var yc = await add("Yavimaya Coast"); Game.tap([yc.u]); ok(int(Game.me.life) == life, "Yavimaya Coast: girarla no quita todavía %s" % pool()); var sr = await add("Sol Ring", "hand"); t.play([sr.u]); ok(int(Game.me.life) == life and debt() == 0, "si paga incoloro, gratis")
+	yc = await add("Yavimaya Coast"); Game.tap([yc.u]); var el = await add("Llanowar Elves", "hand"); t.play([el.u]); ok(int(Game.me.life) == life - 1 and debt() == 0, "si paga el verde, 1 vida"); life = int(Game.me.life)
+	el = await add("Llanowar Elves", "hand"); t.play([el.u]); yc = await add("Yavimaya Coast"); Game.tap([yc.u]); ok(int(Game.me.life) == life - 1 and debt() == 0, "también girándola después"); life = int(Game.me.life)
+	fe = await add("Misty Rainforest"); await add("Island", "lib"); await w(.3); t.card_click(t.boards[Game.pid].cards[fe.u], false); await w(1); ok(int(Game.me.life) == life - 1 and Game.find(fe.u)[0] == "gy", "Misty Rainforest: con un clic paga 1, se sacrifica y busca"); await shot("sl2"); await press("Ninguna"); await press("None"); await w(.5)
+	Purse.empty(); Game.me["owe"] = []; for x in Game.me.zones.bf.duplicate(): Game.me.zones.bf.erase(x)
+	Game._commit(); var ur = await add("Urborg, Tomb of Yawgmoth"); Game.tap([ur.u]); ok(pool() == {"B": 1}, "Urborg se gira a sí misma: %s" % pool()); Purse.empty()
+	var fr = await add("Forest"); Game.tap([fr.u]); ok(pool() == {"BG": 1}, "un bosque con Urborg: negro o verde %s" % pool()); Purse.empty()
+	fe = await add("Misty Rainforest"); t.card_click(t.boards[Game.pid].cards[fe.u], false); await w(.4); await shot("sl3"); await press("Tap for mana"); await press("Girar para maná"); await w(.3); ok(pool() == {"B": 1} and Game.find(fe.u)[0] == "bf", "una fetch con Urborg: pregunta y da negro"); Purse.empty()
+	var cf = await add("Cabal Coffers"); print("   Coffers: ", Purse.options(cf).map(func(o): return t._mana_text(o))); ok(Purse.options(cf).size() == 2 and Purse.options(cf)[1].get.size() == 4, "Cabal Coffers cuenta los pantanos de Urborg y también se gira sola")
+	for x in 2: Purse.add("C", 1)
+	Game.tap([cf.u]); ok(pool() == {"B": 4}, "con 2 flotando, Coffers da 4: %s" % pool()); Purse.empty()
+	var dr = await add("Dryad of the Ilysian Grove"); Game.untap_all(); Game.tap([fr.u]); ok(pool() == {"WUBRG": 1}, "Dryad: todos los tipos"); Purse.empty()
+	var fm = await add("Blood Moon"); await fadd0(fm); var bp = await add("Breeding Pool", "hand"); t.play([bp.u]); await w(.3); ok(not is_t(bp), "con Blood Moon rival, Breeding Pool entra enderezada sin preguntar"); Game.me.zones.bf.erase(dr); Game._commit(); Game.tap([bp.u]); ok(pool() == {"R": 1}, "y da rojo: %s" % pool()); Purse.empty()
+	foe.me.zones.bf.clear(); foe._commit(); await w(.5); var cl = await add("Chromatic Lantern"); Game.untap_all(); Game.tap([fr.u]); ok(pool() == {"WUBRG": 1}, "Chromatic Lantern: cualquiera"); Purse.empty()
+	var cr = await add("Cryptolith Rite"); el = await add("Grizzly Bears"); Game.tap([el.u]); ok(pool() == {"WUBRG": 1}, "Cryptolith Rite: las criaturas dan maná"); Purse.empty(); Game.tap([cr.u]); ok(pool().is_empty(), "pero el encantamiento no")
+	for x in ["Urza's Mine", "Urza's Power Plant", "Urza's Tower"]: c = await add(x)
+	Game.tap([c.u]); ok(pool() == {"C": 3} or pool() == {"WUBRG": 1}, "Tron: %s" % pool()); Purse.empty(); print("AVISOS ", warned())
+	Game.set_mode("manual"); c = await hand("Simic Guildgate"); t.play([c.u]); ok(not is_t(c), "en manual no se toca"); Game.profile["mode"] = "ayudas"; print("FIN"); get_tree().quit()

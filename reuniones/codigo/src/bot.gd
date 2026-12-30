@@ -19,6 +19,7 @@ var busy := false
 var waiting := {}           # a quién espera -> desde cuándo
 var hits: Array = []        # atacantes contra mí sin resolver
 var hit_from := ""
+var hit_in := false         # ¿ha llegado a haber combate con este ataque?
 var hit_at := 0.0
 var turn_done := ""
 var fires := 0
@@ -200,7 +201,13 @@ func _process(d: float) -> void:
 	if not me.dead and (int(me.life) <= 0 or int(me.poison) >= 10 or me.cd.values().any(func(v): return int(v) >= 21)):
 		concede()
 		return
-	if hits.size() > 0 and (now() - hit_at > 2.2 * Net.pace or int(table.phase) != 4 and now() - hit_at > 0.6 * Net.pace):
+	# un ataque solo hace daño si de verdad hay fase de combate
+	if hits.size() > 0 and int(table.phase) == 4 and not hit_in:
+		hit_in = true
+		hit_at = maxf(hit_at, now() - 0.5)
+	if hits.size() > 0 and table.active != hit_from and others.has(hit_from) and not hit_in:
+		hits = []
+	if hits.size() > 0 and hit_in and int(table.phase) != 4 and now() - hit_at > 0.4 * Net.pace:
 		_defend()
 	if busy or table.active != pid:
 		idle = now()
@@ -745,6 +752,7 @@ func _defend() -> void:
 	var from := hit_from
 	var ids := hits
 	hits = []
+	hit_in = false
 	if not others.has(from):
 		return
 	var ab: Array = others[from].zones.bf

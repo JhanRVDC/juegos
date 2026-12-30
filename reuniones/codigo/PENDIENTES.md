@@ -1,0 +1,462 @@
+# Lo que el juego aún no hace entero
+
+Cartas de Commander por popularidad (EDHREC, datos de Scryfall del 30 de diciembre de 2026). Todas se pueden jugar a mano; aquí falta que el programa haga solo su efecto.
+
+## Triggers: 6825 de 8849 enteros
+
+- **Animate Dead**: it loses  and gains # card to the battlefield # when ~ leaves the battlefield,
+- **Sylvan Library**: choose two cards in your hand drawn this turn # for each of those cards, # or put the card on top of your library
+- **Braids, Arisen Nightmare**: for each opponent who doesn't,
+- **The Ozolith**: put those counters on ~
+- **Helm of the Host**: isn't legendary
+- **Forgotten Ancient**: you may move any number of +1/+1 counters from ~ onto other creatures
+- **Selvala, Heart of the Wilds**: if its power is greater than each other creature's power
+- **Sram, Senior Edificer**: equipment or vehicle spell,
+- **Disciple of Freyalise**: other creature
+- **Thassa's Oracle**: if x is greater than or equal to the number of cards in your library,
+- **Adeline, Resplendent Cathar**: that player or a planeswalker they control
+- **Necropotence**: exile that card from your graveyard
+- **Ripples of Undeath**: put a card from among those cards into your hand
+- **Six**: you may put a land card from among them into your hand
+- **Trouble in Pairs**: draws their second card each turn, or casts their second spell each turn,
+- **Tribute to the World Tree**: if its power is 3 or greater
+- **Shared Animosity**: for each other attacking creature that shares a creature type with it
+- **Chasm Skulker**: with islandwalk
+- **Springheart Nantuko**: if ~ is attached to a creature you control # create a 1/1 green insect creature token
+- **Hammer of Nazahn**: you may attach that equipment to target creature you control
+- **Hellkite Tyrant**: gain control of all artifacts that player controls
+- **Kaya's Ghostform**: return that card to the battlefield
+- **Valley Floodcaller**: birds, frogs, otters,
+- **Etali, Primal Conqueror**: each player exiles cards from the top of their library until they exile a nonland card
+- **Etali, Primal Sickness**: they get that many poison counters
+- **Scrap Trawler**: return to your hand target artifact card in your graveyard with lesser mana value
+- **Cyberdrive Awakener**: each noncreature artifact you control becomes a 4/4 artifact creature until end of turn
+- **Sword of Hearth and Home**: put both cards onto the battlefield
+- **Myr Battlesphere**: you may tap x untapped myr you control # and deals x damage to the player or planeswalker
+- **Moraug, Fury of Akoum**: at the beginning of that combat,
+- **Necromancy**: it becomes an aura with # when ~ leaves the battlefield,
+- **Combustible Gearhulk**: target opponent may have # then ~ deals damage to that player equal to the total mana value of those cards
+- **Ocelot Pride**: for each token you control that entered this turn,
+- **Ghalta, Stampede Tyrant**: put any number of creature cards from your hand onto the battlefield
+- **Wurmcoil Engine**: and a 3/3 colorless phyrexian wurm artifact creature token
+- **Drakuseth, Maw of Flames**: and 3 damage to each of up to two other targets
+- **Wan Shi Tong, Librarian**: then draw half x cards,
+- **Luminous Broodmoth**: with a flying counter on it
+- **Sephiroth, Fabled SOLDIER**: other creature
+- **Sephiroth, One-Winged Angel**: y number of other creatures
+- **Kediss, Emberclaw Familiar**: it deals that much damage to each other opponent
+- **Bane of Progress**: and enchantments
+- **Haliya, Guided by Light**: if you've gained 3 or more life this turn
+- **Skyclave Apparition**: nontoken permanent you don't control with mana value 4 or less
+- **Coveted Jewel**: that player gains control of ~
+- **Hedge Shredder**: put them onto the battlefield tapped
+- **Waste Not**: nonland card,
+- **Balefire Dragon**: that player controls
+- **Alexios, Deimos of Kosmos**: that player gains control of ~, untaps it, and
+- **Endurance**: up to one target player puts all the cards from their graveyard on the bottom of their library
+- **Ulamog, the Ceaseless Hunger**: defending player exiles the top twenty cards of their library
+- **Mikaeus, the Unhallowed**:  destroy it.
+- **Palantír of Orthanc**: then target opponent may have
+- **All Will Be One**: creature an opponent controls, or planeswalker an opponent controls
+- **No Mercy**:  destroy it.
+- **Snapcaster Mage**: the flashback cost is equal to its mana cost
+- **Guide of Souls**: put two +1/+1 counters and a flying counter on target attacking creature # it becomes an angel in addition to its other types
+- **Resourceful Defense**: put those counters on target permanent you control
+- **Dark Depths**: create marit lage, a legendary 20/20 black avatar creature token
+- **Disciple of Bolas**: other creature
+- **Odric, Lunarch Marshal**: the same is true for flying, deathtouch, double strike, haste, hexproof, indestructible, lifelink, menace, reach, skulk, trample, and vigila
+- **Miirym, Sentinel Wyrm**: isn't legendary
+- **Koma, Cosmos Serpent**: named ~'s coil
+- **Terastodon**: for each permanent put into a graveyard this way,
+- **Meren of Clan Nel Toth**: put it into your hand
+- **Frostcliff Siege**: creatures you control get +1/+0 and have trample and haste #  temur — creatures you control get +1/+0 and have trample and haste.
+- **Valakut Exploration**: put them into their owner's graveyard, then ~
+- **Archfiend of Depravity**: that player chooses up to two creatures they control # that player sacrifices the rest
+- **It That Betrays**: put that card onto the battlefield
+- **Ulamog, the Defiler**: target opponent exiles the top half of their library,
+- **Hydroid Krasis**: you gain half x life and draw half x cards
+- **Unstoppable Slasher**: with two stun counters on it
+- **Renewed Solidarity**: for each token you control of the chosen type that entered this turn,
+- **Tergrid, God of Fright**: you may put that card from a graveyard onto the battlefield
+- **Ashling, Flame Dancer**: and each creature they control
+- **Shriekmaw**: nonblack creature
+- **Cultivator Colossus**: and repeat this process
+- **Consuming Aberration**: each opponent reveals cards from the top of their library until they reveal a land card, then puts those cards into their graveyard
+- **Deepglow Skate**: double the number of each kind of counter on any number of target permanents
+- **Brass's Tunnel-Grinder**: remove those counters and
+- **Twenty-Toed Toad**: if there are twenty or more counters on it or you have twenty or more cards in hand
+- **Replicating Ring**: remove all of them and # named replicated ring with
+- **The Skullspore Nexus**: with base power and toughness each equal to the total power of those creatures
+- **Ardenn, Intrepid Archaeologist**: you may attach any number of auras and equipment you control to target permanent or player
+- **Druid Class**: target land you control becomes a creature
+- **Firemane Commando**: if none of those creatures attacked you
+- **Wedding Ring**: target opponent
+- **Overlord of the Hauntwoods**: named everywhere that is every basic land type
+- **Colossal Grave-Reaver**: put one of them onto the battlefield
+- **Korvold, Fae-Cursed King**: other permanent
+- **Containment Construct**: you may exile that card from your graveyard
+- **Ancient Brass Dragon**: put any number of target creature cards with total mana value x or less from graveyards onto the battlefield
+- **Battle Angels of Tyr**: if that player has more cards in hand than each opponent # if that player controls more lands than each opponent # if that player has more l
+- **Emrakul, the Promised End**: after that turn, that player takes an extra turn
+- **Talion, the Kindly Lord**: power, or toughness equal to the chosen number,
+- **Breena, the Demagogue**: that attacking player
+- **Claim Jumper**: repeat this process once
+- **Gift of Immortality**: return that card to the battlefield # attached to that creature
+- **Summon: Fenrir**: that creature enters with an additional +1/+1 counter on it
+- **Phyrexian Obliterator**: that source's controller sacrifices that many permanents of their choice
+- **Hellkite Courser**: you may put a commander you own from the command zone onto the battlefield # return it to the command zone
+- **Teferi's Puzzle Box**: that player puts the cards in their hand on the bottom of their library
+- **Gix, Yawgmoth Praetor**: its controller may
+- **Aven Interrupter**: it becomes plotted
+- **Sunbird's Invocation**: reveal the top x cards of your library # put the rest on the bottom of your library
+- **Forgotten Cellar**: you may cast spells from your graveyard this turn,
+- **Generous Plunderer**: target opponent
+- **Emeria Shepherd**: you may return that nonland permanent card to the battlefield instead
+- **Alchemist's Talent**: if mana from a treasure was spent to cast it, this class
+- **The Queen of Dale**:  you recruit.
+- **Super State**: it deals that much damage to each other opponent
+- **Bone Miser**: nonland card,
+- **Currency Converter**: you may exile that card from your graveyard
+- **Volatile Stormdrake**: exchange control of ~ and target creature an opponent controls # unless you pay an amount of {e} equal to its mana value
+- **Vengeful Ancestor**: it deals 1 damage to its controller
+- **Warden of the Grove**: it endures x
+- **Ojer Kaslem, Deepest Growth**: reveal that many cards from the top of your library # you may put a creature card and/or a land card from among them onto the battlefield # 
+- **Ruthless Technomancer**: other creature you control
+- **Liesa, Forgotten Archangel**: return that card to its owner's hand
+- **Thousand Moons Smithy**: you may tap five untapped artifacts or creatures you control
+- **Fallen Shinobi**: that player exiles the top two cards of their library
+- **Gonti, Lord of Luxury**: look at the top four cards of target opponent's library, exile one of them # then put the rest on the bottom of that library
+- **Sepulchral Primordial**: you may put up to one target creature card from that player's graveyard onto the battlefield
+- **Koma, World-Eater**: named ~'s coil
+- **Nashi, Moon Sage's Scion**: pay life equal to its mana value rather than paying its mana cost
+- **Triplicate Titan**: a 3/3 colorless golem artifact creature token # and a 3/3 colorless golem artifact creature token
+- **Masked Vandal**: you may exile a creature card from your graveyard
+- **Dance of the Dead**: it loses  and gains  put enchanted creature card onto the battlefield tapped # when ~ leaves the battlefield,
+- **Descendants' Path**: reveal the top card of your library # if you don't cast it,
+- **Leyline Tyrant**: you may pay any amount of {r}
+- **Lightning, Army of One**: it deals double that damage instead
+- **Primal Amulet**: you may remove those counters and
+- **The Key to the Vault**: look at that many cards from the top of your library # you may exile a nonland card from among them # put the rest on the bottom of your lib
+- **Stuffy Doll**: it deals that much damage to the chosen player
+- **Gonti, Night Minister**: its controller looks at the top card of that opponent's library and exiles it # they may play that card
+- **Plargg and Nassari**: each player exiles cards from the top of their library until they exile a nonland card # an opponent chooses a nonland card exiled this way
+- **Wrathful Red Dragon**: that isn't a dragon
+- **Nine-Lives Familiar**: with one fewer revival counter on it
+- **Rev, Tithe Extractor**: then look at the top card of that player's library and exile it
+- **Fighter Class**: up to one target creature blocks it this combat if able
+- **Overlord of the Balemurk**: then you may return a non-avatar creature card or a planeswalker card from your graveyard to your hand
+- **Brago, King Eternal**: then return those cards to the battlefield
+- **Firebender Ascension**: with firebending 1
+- **Oblivion Sower**: target opponent exiles the top four cards of their library, then you may put any number of land cards that player owns from exile onto the b
+- **Giggling Skitterspike**: blocks, or becomes the target of a spell, it
+- **Emrakul, the World Anew**: gain control of all creatures target player controls
+- **Court of Garenbrig**: distribute two +1/+1 counters among up to two target creatures
+- **Ichormoon Gauntlet**: choose a counter on target permanent # put an additional counter of that kind on that permanent
+- **Arcane Bombardment**: exile an instant or sorcery card # from your graveyard # then copy each card exiled with ~
+- **Halvar, God of Battle**: you may attach target aura or equipment attached to a creature you control to target creature you control
+
+## Habilidades activadas: 3169 de 4155 enteros
+
+- **Boseiju, Who Endures**: that player may search their library for a land card with a basic land type, put it onto the battlefield
+- **Nykthos, Shrine to Nyx**: add an amount of mana of that color equal to your devotion to that color
+- **Three Tree City**: add an amount of mana of that color equal to the number of creatures you control of the chosen type
+- **Takenuma, Abandoned Mire**: then return a creature or planeswalker card from your graveyard to your hand
+- **Bloom Tender**: for each color among permanents you control,
+- **Loran of the Third Path**: you and target opponent each
+- **Mistrise Village**: the next spell you cast this turn can't be countered
+- **Dauthi Voidwalker**: choose an exiled card an opponent owns with a void counter on it
+- **Faeburrow Elder**: for each color among permanents you control,
+- **Liquimetal Torque**: target nonland permanent becomes an artifact in addition to its other types until end of turn
+- **Necropotence**: put that card into your hand
+- **Wishclaw Talisman**: an opponent gains control of ~
+- **Talon Gates of Madara**: put ~ from your hand onto the battlefield
+- **Nesting Grounds**: move a counter from target permanent you control onto a second target permanent
+- **Conduit of Worlds**: you can't cast additional spells this turn
+- **Access Tunnel**: target creature with power 3 or less can't be blocked this turn
+- **The Earth Crystal**: distribute two +1/+1 counters among one or two target creatures you control
+- **Caretaker's Talent**: {w}: level 2
+- **Wizard Class**: {2}{u}: level 2
+- **Altar of Dementia**: target player mills cards equal to the sacrificed creature's power
+- **Innkeeper's Talent**: {g}: level 2
+- **The Soul Stone**: {6}{b}, {t}, exile a creature you control: harness ~.
+- **Escape Tunnel**: target creature with power 2 or less can't be blocked this turn
+- **Isochron Scepter**: you may copy the exiled card
+- **Liliana, Dreadhorde General**: each opponent chooses a permanent they control of each permanent type # each opponent sacrifices the rest
+- **Urza, Lord High Artificer**: then exile the top card
+- **Ranger-Captain of Eos**: your opponents can't cast noncreature spells this turn
+- **Reconnaissance**: remove target attacking creature you control from combat and
+- **Loot, Exuberant Explorer**: you may reveal a creature card with mana value less than or equal to the number of lands you control from among them and put it onto the bat
+- **Throne of Eldraine**: spend only mana of the chosen color to activate this ability
+- **Archway of Innovation**: the next spell you cast this turn has improvise
+- **Field of Ruin**: each player searches their library for a basic land card, puts it onto the battlefield
+- **Herd Heirloom**: and "whenever ~ deals combat damage to a player, # until end of turn
+- **Arcane Lighthouse**: until end of turn,
+- **Swarmyard**: rat, spider, or squirrel
+- **Spellskite**: change a target of target spell or ability to ~
+- **The Darkness Crystal**: put target creature card exiled with ~ onto the battlefield tapped # with two additional +1/+1 counters on it
+- **Krosan Verge**: put them onto the battlefield tapped
+- **Mishra's Bauble**: look at the top card of target player's library
+- **Ugin, the Ineffable**: when that token leaves the battlefield, put the exiled card into your hand
+- **Skrelv, Defector Mite**: from that color until end of turn
+- **Homeward Path**: each player gains control of all creatures they own
+- **The Black Gate**: with the most life or tied for most life
+- **Tyrite Sanctum**: target legendary creature becomes a god in addition to its other types
+- **Secret Tunnel**: two target creatures you control that share a creature type can't be blocked this turn
+- **Gleaming Splendor**: two target players each
+- **Mount Doom**: choose up to two creatures, then destroy the rest
+- **Siren Stormtamer**: that targets you or a creature you control
+- **Vraska, Betrayal's Sting**: target creature becomes a treasure artifact with "{t},
+- **Scroll Rack**: exile any number of cards from your hand # put that many cards from the top of your library into your hand # then look at the exiled cards a
+- **The Water Crystal**: each opponent mills cards equal to the number of cards in your hand
+- **Priest of Forgotten Gods**: any number of target players each lose 2 life and
+- **Agatha's Soul Cauldron**: when a creature card is exiled this way,
+- **Cleric Class**: {3}{w}: level 2
+- **Adagia, Windswept Bastion**: except it's legendary
+- **Resourceful Defense**: move any number of counters from target permanent you control onto a second target permanent you control
+- **Elixir of Immortality**: ~ and your graveyard into their owner's library
+- **Koma, Cosmos Serpent**: its activated abilities can't be activated this turn
+- **Artist's Talent**: {2}{r}: level 2
+- **Fire Nation Palace**: target creature you control gains firebending 4 until end of turn
+- **Kher Keep**: named kobolds of ~
+- **Codsworth, Handy Helper**: attach target aura or equipment you control to target creature you control
+- **Ugin, the Spirit Dragon**: then put up to seven permanent cards from your hand onto the battlefield
+- **Kozilek, the Great Distortion**: with mana value x
+- **Goblin Welder**: if both targets are still legal as this ability resolves, that player simultaneously sacrifices the artifact and returns the artifact card t
+- **Allosaurus Shepherd**: until end of turn, each elf creature you control has base power and toughness 5/5 and becomes a dinosaur in addition to its other creature t
+- **Gingerbrute**: except by creatures
+- **The Scarab God**: except it's a 4/4 black zombie
+- **Druid Class**: {2}{g}: level 2
+- **The Aetherspark**: attach ~ to up to one target creature you control
+- **Humble Defector**: target opponent gains control of ~
+- **Tezzeret the Seeker**: artifacts you control become artifact creatures with base power and toughness 5/5 until end of turn
+- **Shigeki, Jukai Visionary**: return x target nonlegendary cards from your graveyard to your hand
+- **The Eternal Wanderer**: at the beginning of that player's next end step
+- **Lazotep Quarry**: except it's a 4/4 black zombie
+- **Nyx Lotus**: add an amount of mana of that color equal to your devotion to that color
+- **Tree of Perdition**: exchange target opponent's life total with ~'s toughness
+- **Lord of the Accursed**: all zombies gain menace until end of turn
+- **Temur Sabertooth**: you may return another creature you control to its owner's hand
+- **Varragoth, Bloodsky Sire**: target player searches their library for a card # s and puts that card on top
+- **Perpetual Timepiece**: any number of target cards from your graveyard into your library
+- **Alchemist's Talent**: {1}{r}: level 2
+- **Nevinyrral's Disk**: and enchantments
+- **Kwain, Itinerant Meddler**: then each player who drew a card this way
+- **Selvala, Explorer Returned**: each player reveals the top card of their library # for each nonland card revealed this way,
+- **Liliana, Death's Majesty**: that creature is a black zombie in addition to its other colors and types
+- **Currency Converter**: put a card exiled with ~ into its owner's graveyard
+- **Eladamri, Korvecdal**: reveal a card from your hand or the top card of your library # put it onto the battlefield
+- **Daretti, Scrap Savant**: discard up to two cards, then
+- **Aetheric Amplifier**: double the number of each kind of counter you have #  double the number of each kind of counter you have.
+- **Grist, the Hunger Tide**: and repeat this process
+- **Akiri, Fearless Voyager**: you may unattach an equipment from a creature you control
+- **Oko, Thief of Crowns**: target artifact or creature loses all abilities and becomes a green elk creature with base power and toughness 3/3
+- **Teferi, Master of Time**: take two extra turns after this one
+- **Liliana of the Dark Realms**: target creature gets +x/+x or -x/-x until end of turn
+- **PuPu UFO**: until end of turn, ~'s base power becomes equal to the number of towns you control
+- **Weaver of Harmony**: you control from an enchantment source
+- **Karn, the Great Creator**: up to one target noncreature artifact becomes an artifact creature with power and toughness each equal to its mana value
+- **Qarsi Revenant**: put a flying counter, a deathtouch counter, and a lifelink counter on target creature
+- **Forge of Heroes**: put a +1/+1 counter on it if
+- **Tyvar, Jubilant Brawler**: then you may return a creature card with mana value 2 or less from your graveyard to the battlefield
+- **Accursed Duneyard**: skeleton, specter, spirit, vampire, wraith, or zombie
+- **Stuffy Doll**: ~ deals 1 damage to itself
+- **Shorikai, Genesis Engine**: with "~ crews vehicles as though its power were 2 greater
+- **Fighter Class**: {1}{r}{w}: level 2
+- **Professor Onyx**: repeat this process six more times
+- **The Mind Stone**: {5}{w}, {t}: harness ~.
+- **The Chain Veil**: for each planeswalker you control, you may activate one of its loyalty abilities once this turn as though none of its loyalty abilities have
+- **Captivating Vampire**: it becomes a vampire in addition to its other types
+- **Zack Fair**: put ~'s counters on that creature and attach an equipment that was attached to ~ to that creature
+- **Bow of Nylea**: put up to four target cards from your graveyard on the bottom of your library #  put up to four target cards from your graveyard on the bott
+- **Pemmin's Aura**: enchanted creature gains flying until end of turn
+- **Assault Formation**: target creature # can attack this turn as though it didn't have defender
+- **Icon of Ancestry**: you may reveal a creature card of the chosen type from among them and put it into your hand # put the rest on the bottom of your library
+- **Wand of Wonder**: each opponent exiles cards from the top of their library until they exile an instant or sorcery card # s the rest into their library
+- **Wrenn and Seven**: put any number of land cards from your hand onto the battlefield tapped
+- **Scholar of New Horizons**: you may put that card onto the battlefield tapped # if you don't put the card onto the battlefield, put it into your hand
+- **Lair of the Hydra**: until end of turn,
+- **Kogla and Yidaro**: ~ into your library from your graveyard, then
+- **Brass Squire**: attach target equipment you control to target creature you control
+- **Roiling Vortex**: your opponents can't gain life this turn
+- **Ugin's Labyrinth**: return the exiled card to its owner's hand
+- **Anzrag, the Quake-Mole**: ~ must be blocked each combat this turn if able
+- **Wrenn and Realmbreaker**: you may put a permanent card from among the milled cards into your hand
+- **Tamiyo, Field Researcher**: whenever either of those creatures deals combat damage,
+- **Mistveil Plains**: put target card from your graveyard on the bottom of your library
+- **Urza's Bauble**: look at a card # in target player's hand
+- **Folio of Fancies**: each opponent mills cards equal to the number of cards in their hand
+- **Sundial of the Infinite**: {1}, {t}: end the turn. activate only during your turn.
+- **Volatile Fault**: that player may search their library for a basic land card, put it onto the battlefield
+- **Raging Ravine**: until end of turn,
+- **Vorpal Sword**: ~ gains "whenever equipped creature deals combat damage to a player, # until end of turn
+- **Mirrex**: and "~ can't block
+- **Biomancer's Familiar**: the next time target creature adapts this turn, it adapts as though it had no +1/+1 counters on it
+- **The Warring Triad**: target player
+- **Derevi, Empyrial Tactician**: put ~ onto the battlefield from the command zone
+- **Den of the Bugbear**: until end of turn,
+- **Liliana of the Veil**: separate all permanents target player controls into two piles # ll permanents in the pile of their choice
+- **Oakhollow Village**: rabbit, raccoon, or squirrel you control that entered the battlefield this turn
+- **Xantcha, Sleeper Agent**: ~'s controller loses 2 life and # any player may activate this ability
+- **Ajani, Strength of the Pride**: named ~'s pridemate with "whenever you gain life,
+- **Arcanis the Omnipotent**: return arcanis to its owner's hand
+- **Mudflat Village**: lizard, rat, or squirrel card from your graveyard to your hand
+- **Jolrael, Mwonvuli Recluse**: until end of turn,
+- **Kenrith, the Returned King**: all creatures gain trample and haste until end of turn
+- **Heartless Hidetsugu**: ~ deals damage to each player equal to half that player's life total,
+- **Tezzeret, Master of the Bridge**: put all artifact cards from among them onto the battlefield
+- **Gogo, Master of Mimicry**: this ability can't be copied and x can't be 0
+- **Treasure Map**: remove those counters,
+- **Jace, the Mind Sculptor**: look at the top card of target player's library # you may put that card on the bottom of that player's library
+
+## Conjuros e instantáneos: 2146 de 3719 enteros
+
+- **Chaos Warp**: the owner of target permanent # s it into their library, then reveals the top card of their library # they put it onto the battlefield
+- **Arcane Denial**: its controller may draw up to two cards
+- **Deflecting Swat**: you may choose new targets for target spell or ability.
+- **Victimize**: return the chosen cards to the battlefield tapped
+- **Soporific Springs**: 
+- **Worldly Tutor**: and put the card on top
+- **Fell Mire**: 
+- **Malakir Rebirth**: that creature gains "when ~ dies, # until end of turn
+- **Malakir Mire**: 
+- **Reality Shift**: its controller manifests the top card of their library
+- **Bala Ged Sanctuary**: 
+- **Dawn's Truce**: permanents you control also gain indestructible until end of turn
+- **Silence**: your opponents can't cast spells this turn
+- **Cabal Ritual**: instead if there are seven or more cards in your graveyard
+- **Living Death**: each player exiles all creature cards from their graveyard # ll creatures they control, then puts all cards they exiled this way onto the ba
+- **Chandra's Ignition**: target creature you control deals damage equal to its power to each other creature and each opponent
+- **Mental Misstep**: with mana value 1
+- **Rise of the Dark Realms**: put all creature cards from all graveyards onto the battlefield
+- **Veil of Summer**: spells you control can't be countered this turn # from blue and from black until end of turn
+- **Green Sun's Zenith**: ~ into its owner's library
+- **Valakut Stoneforge**: 
+- **Return the Favor**: sorcery spell, activated ability, or triggered ability
+- **Gitaxian Probe**: look at target player's hand
+- **Blasphemous Edict**: each player sacrifices thirteen creatures of their choice
+- **Saw in Half**: its controller # except their power is half that creature's power and their toughness is half that creature's toughness
+- **Ghostly Flicker**: then return those cards to the battlefield
+- **Tibalt's Trickery**: then exiles cards from the top of their library until they exile a nonland card with a different name than that spell # they may cast that c
+- **Torment of Hailfire**: repeat the following process x times
+- **Archdruid's Charm**: put it onto the battlefield tapped if it's a land card # put it into your hand
+- **Noxious Revival**: put target card from a graveyard on top of its owner's library
+- **Sea Gate, Reborn**: 
+- **Tanglespan Bridgeworks**: 
+- **Volcanic Fissure**: 
+- **Fact or Fiction**: reveal the top five cards of your library # an opponent separates those cards into two piles # put one pile into your hand and the other int
+- **Muddle the Mixture**: transmute {1}{u}{u}
+- **Flare of Fortitude**: your life total can't change,
+- **Old-Growth Grove**: 
+- **Inkshield**: for each 1 damage prevented this way,
+- **Nature's Rhythm**: harmonize {x}{g}{g}{g}{g}
+- **Ripples of Potential**: then choose any number of permanents you control that had a counter put on them this way
+- **Mizzix's Mastery**: for each card exiled this way,
+- **Beseech the Mirror**: put the exiled card into your hand if it wasn't cast this way
+- **Expressive Iteration**: put one of them on the bottom of your library, and exile one of them
+- **Breach the Multiverse**: for each player, choose a creature or planeswalker card in that player's graveyard # put those cards onto the battlefield # then each creatu
+- **Curse of the Swine**: exile x target creatures # for each creature exiled this way,
+- **Promise of Loyalty**: each player sacrifices the rest
+- **Tainted Pact**: you may put that card into your hand unless it has the same name as another card exiled this way # repeat this process until you put a card 
+- **Tempt with Discovery**: each opponent may search their library for a land card and put it onto the battlefield # for each opponent who searches a library this way, 
+- **Demonic Consultation**: choose a card name
+- **All Is Dust**: ll permanents they control that are one or more colors
+- **Sejiri Glacier**: 
+- **Agadeem's Awakening**: return from your graveyard to the battlefield any number of target creature cards that each have a different mana value x or less
+- **Agadeem, the Undercrypt**: 
+- **Irenicus's Vile Duplication**: has flying and
+- **Last March of the Ents**: then put any number of creature cards from your hand onto the battlefield
+- **Pest Infestation**: create twice x 1/1 black and green pest creature tokens with "when ~ dies,
+- **Eerie Interlude**: return those cards to the battlefield
+- **Dawn**: aftermath
+- **Decimate**: target creature, target enchantment, and target land
+- **Secret Rendezvous**: you and target opponent each
+- **Ram Through**: excess damage is dealt to its controller instead
+- **Prismari Command**: target player
+- **Not Dead After All**: target creature you control gains "when ~ dies, # attached to it until end of turn
+- **Crackle with Power**: ~ deals five times x damage to each of up to x targets
+- **Plumb the Forbidden**: you may sacrifice one or more creatures
+- **Deflecting Palm**: the next time a source of your choice would deal damage to you this turn, prevent that damage # if damage is prevented this way, ~ deals tha
+- **Midgar, City of Mako**: 
+- **Lethal Scheme**: each creature that convoked
+- **Ezuri's Predation**: for each creature your opponents control, # each of those tokens fights a different one of those creatures
+- **Lórien Revealed**: islandcycling {1}
+- **Wheel of Misfortune**: each player secretly chooses a number 0 or greater, then all players reveal those numbers simultaneously and determine the highest and lowes
+- **Full Throttle**: after this main phase, there are two additional combat phases # at the beginning of each combat this turn,
+- **Light Up the Stage**: spectacle {r}
+- **Legion Stronghold**: 
+- **Scapeshift**: y number of lands
+- **Cleansing Nova**: and enchantments
+- **Undying Malice**: target creature gains "when ~ dies, # with a +1/+1 counter on it until end of turn
+- **Past in Flames**: each instant and sorcery card in your graveyard gains flashback until end of turn # the flashback cost is equal to its mana cost
+- **Burnwillow Clearing**: 
+- **Wandering Archaic**: 
+- **Explore the Vastlands**: each player looks at the top five cards of their library and may reveal a land card and/or an instant or sorcery card from among them # each
+- **Lindblum, Industrial Regency**: 
+- **Mage Siege**: with "whenever you cast a noncreature spell, ~
+- **Ad Nauseam**: you may repeat this process any number of times
+- **Finale of Revelation**: your graveyard into your library,
+- **Genesis Wave**: then put all cards revealed this way that weren't put onto the battlefield into your graveyard
+- **Ishgard, the Holy See**: 
+- **Avatar's Wrath**: your opponents can't cast spells from anywhere other than their hands
+- **Waterlogged Teachings**: put it into your hand
+- **Inundated Archive**: 
+- **Feign Death**: target creature gains "when ~ dies, # with a +1/+1 counter on it until end of turn
+- **Shatterskull Smashing**: if x is 6 or more, ~ deals twice x damage divided as you choose among them instead
+- **Shatterskull, the Hammer Pass**: 
+- **Delayed Blast Fireball**: and each creature they control # and each creature they control instead
+- **Fake Your Own Death**: target creature gets +2/+0 and gains "when ~ dies, # until end of turn
+- **Gifts Ungiven**: target opponent chooses two of those cards # put the chosen cards into your graveyard and the rest into your hand
+- **Drown in the Loch**: with mana value less than or equal to the number of cards in its controller's graveyard
+- **Dark Deal**: each player discards all the cards in their hand, then
+- **Comet Storm**: choose any target, then choose another target for each time ~ was kicked
+- **Baleful Mastery**: an opponent
+- **Rebuff the Wicked**: that targets a permanent you control
+- **Flashback**: target instant or sorcery card in your graveyard gains ~ until end of turn # the ~ cost is equal to its mana cost
+- **Final Fortune**: at the beginning of that turn's end step,
+- **Temur Battle Rage**: ferocious — that creature also gains trample until end of turn
+- **In Garruk's Wake**: and all planeswalkers you don't control
+- **Heliod's Intervention**: destroy x target artifacts or enchantments #  destroy x target artifacts and/or enchantments.  # target player gains twice x life #  target 
+- **Stitch Together**: return that card from your graveyard to the battlefield instead if there are seven or more cards in your graveyard
+- **Planar Genesis**: put a card from among them into your hand # put the rest on the bottom of your library
+- **Patriarch's Bidding**: each player chooses a creature type # each player returns all creature cards of a type chosen this way from their graveyard to the battlefie
+- **Eerie Ultimatum**: return any number of permanent cards with different names from your graveyard to the battlefield
+- **Orim's Chant**: target player can't cast spells this turn
+- **Smuggler's Surprise**: you may put up to two creature or land cards from among the milled cards into your hand
+- **Parting Gust**: return that card to the battlefield # with a +1/+1 counter on it
+- **March of Swirling Mist**: you may exile any number of blue cards from your hand
+- **Maddening Cacophony**: instead each opponent mills half their library,
+- **Kazuul's Cliffs**: 
+- **Lively Dirge**: + {2} — return up to two creature cards with total mana value 4 or less from your graveyard to the battlefield
+- **Reforge the Soul**: miracle {1}{r}
+- **Praetor's Grasp**: search target opponent's library for a card and exile it
+- **Murderous Rider**: 
+- **Blood Money**: for each nontoken creature destroyed this way, you
+- **Disallow**: activated ability, or triggered ability
+- **Supernatural Stamina**: target creature gets +2/+0 and gains "when ~ dies, # until end of turn
+- **Army of the Damned**: create thirteen tapped 2/2 black zombie creature tokens
+- **Open the Way**: x can't be greater than the number of players in the game # reveal cards from the top of your library until you reveal x land cards # put th
+- **Call Forth the Tempest**: ~ deals damage to each creature your opponents control equal to the total mana value of other spells you've cast this turn
+- **Grave Researcher**: 
+- **Insurrection**: and gain control of them until end of turn
+- **Scheming Symmetry**: each of them searches their library for a card # s and puts that card on top
+- **Seize the Spotlight**: each opponent chooses fame or fortune # for each player who chose fame, gain control of a creature that player controls until end of turn # 
+- **Blue Sun's Zenith**: ~ into its owner's library
+- **Gift of the Viper**: put a +1/+1 counter, a reach counter, and a deathtouch counter on target creature
+- **Khalni Territory**: 
+- **White Sun's Twilight**: and "~ can't block
+- **Season of Gathering**: choose up to five {p} worth of modes # {p}{p} — choose artifact or enchantment
+- **Thirst for Knowledge**: unless you discard an artifact card
+- **Circuitous Route**: put them onto the battlefield tapped
+- **Razorgrass Field**: 
+- **The Last Agni Kai**: add that much {r} # until end of turn, you don't lose unspent red mana as steps and phases end
+- **Winds of Abandon**: for each creature exiled this way, its controller searches their library for a basic land card # those players put those cards onto the batt
+- **Angel's Grace**: you can't lose the game this turn and your opponents can't win the game this turn # until end of turn, damage that would reduce your life to
+- **Fists of Flame**: target creature gains trample and gets +1/+0 for each card you've drawn this turn until end of turn
+- **Taunt from the Rampart**: those creatures can't block
+- **Black Sun's Zenith**: ~ into its owner's library
+- **Monster Manual**: 
+- **Zoological Study**: then return a creature card milled this way to your hand
+- **Improvisation Capstone**: exile cards from the top of your library until you exile cards with total mana value 4 or greater # paradigm
+- **Chart a Course**: unless you attacked this turn
+- **Tempt with Bunnies**: for each opponent who does,
+- **Time Warp**: target player
