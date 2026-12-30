@@ -39,6 +39,7 @@ var chime: AudioStreamPlayer
 var status: Label
 var _rx := RegEx.create_from_string("\\[\\[([^|\\]]*)\\|([^\\]]*)\\]\\]")
 
+var easy_btn: Button
 var mana := ManaView.new()
 var pile: StackView
 var seen_log := false
@@ -74,6 +75,10 @@ func _ready() -> void:
 		pause_btn = UI.button("Pausar IA", _pause)
 		_slim(pause_btn)
 		bar.add_child(pause_btn)
+	easy_btn = UI.button("No respondo", func(): Game.set_easy(not Game.me.get("easy", false)))
+	_slim(easy_btn)
+	easy_btn.tooltip_text = "Acepta todo lo que lancen los demás hasta que te toque. Otro clic lo quita (tecla N)"
+	bar.add_child(easy_btn)
 	for x in [["Fichas", token_dialog], ["Dados", dice_menu], ["Menú", main_menu]]:
 		var b := UI.button(x[0], x[1])
 		_slim(b)
@@ -328,6 +333,12 @@ func _bar() -> void:
 		for k in ["font_color", "font_hover_color"]:
 			b.add_theme_color_override(k, UI.on_accent() if on else UI.SOFT.lightened(0.25))
 	pass_btn.visible = Game.can_turn()
+	var ez: bool = Game.me.get("easy", false)
+	easy_btn.visible = not me_turn
+	easy_btn.add_theme_stylebox_override("normal", UI.accent(12) if ez else UI.box(Color.TRANSPARENT, 2, 12))
+	easy_btn.add_theme_stylebox_override("hover", UI.accent(12) if ez else UI.box(UI.RAISED, 2, 12))
+	for k in ["font_color", "font_hover_color"]:
+		easy_btn.add_theme_color_override(k, UI.on_accent() if ez else UI.SOFT.lightened(0.25))
 
 func _hand() -> void:
 	var a: Array = Game.me.zones.hand
@@ -1964,7 +1975,7 @@ func help() -> void:
 		["Elegir varias", "Arrastra un recuadro sobre el tapete, o Ctrl + clic"], ["Colocar tus cartas donde quieras", "Arrástralas por tu tapete. Cerca de otra se ponen a su altura; con Alt, no. Para que se coloquen solas: clic derecho en tu nombre"], ["Atacar, señalar, dar el control", "Arrastra tu carta sobre el tapete de un rival"],
 		["Anexar un aura o equipo", "Suéltalo encima de la criatura"], ["Robar", "D, o doble clic en la biblioteca"], ["Scry, surveil, milear, buscar, cascada", "Clic derecho en tu biblioteca"],
 		["Vidas", "Botones - y +, o clic en el número para escribirlo"], ["Veneno, daño de comandante, monarca", "Clic derecho en tu tapete"], ["Fijar una mesa en grande", "Doble clic en su tapete. V: la tuya o la del turno"],
-		["Siguiente fase", "Barra espaciadora"], ["Enderezar todo", "U"], ["Resaltar una carta para todos", "Clic con la rueda, o H con el ratón encima"], ["Fichas", "T"], ["Contador +1/+1", "Ratón encima y tecla + o -"], ["Mandar al cementerio", "Ratón encima y tecla Supr"], ["Ver la otra cara", "F"], ["Escribir en el chat", "Intro"], ["Quitar un aviso de trigger", "Clic en el ! de la carta"], ["Deshacer", "Ctrl + Z"]]:
+		["Siguiente fase", "Barra espaciadora"], ["Enderezar todo", "U"], ["No responder hasta mi turno", "N"], ["Resaltar una carta para todos", "Clic con la rueda, o H con el ratón encima"], ["Fichas", "T"], ["Contador +1/+1", "Ratón encima y tecla + o -"], ["Mandar al cementerio", "Ratón encima y tecla Supr"], ["Ver la otra cara", "F"], ["Escribir en el chat", "Intro"], ["Quitar un aviso de trigger", "Clic en el ! de la carta"], ["Deshacer", "Ctrl + Z"]]:
 		g.add_child(UI.label(r[0], 18, UI.TEXT, UI.bold))
 		g.add_child(UI.label(r[1], 18, UI.SOFT))
 
@@ -1997,6 +2008,9 @@ func _unhandled_key_input(e: InputEvent) -> void:
 				Game.highlight(hovered.data.u)
 		KEY_T:
 			token_dialog()
+		KEY_N:
+			if Game.table.active != Game.pid:
+				Game.set_easy(not Game.me.get("easy", false))
 		KEY_Z:
 			if e.ctrl_pressed:
 				Game.undo()

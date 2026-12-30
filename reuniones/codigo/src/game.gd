@@ -495,6 +495,8 @@ func unstack(id: String) -> void:
 
 func set_hold(on: bool) -> void:
 	me["hold"] = on
+	if on:
+		me["easy"] = false
 	_hold_at = now()
 	_commit()
 
@@ -514,9 +516,16 @@ func set_pass(id: String) -> void:
 	me["hold"] = false
 	_commit()
 
+## "No respondo": acepta todo lo de los demás hasta que me toque.
+func set_easy(on: bool) -> void:
+	me["easy"] = on
+	if on:
+		me["hold"] = false
+	_commit()
+
 func _all_pass(e: Dictionary) -> bool:
 	var l: Array = players().filter(func(p): return p != e.p and online(p) and not state(p).get("ai", false) and not state(p).get("dead", false))
-	return l.size() > 0 and l.all(func(p): return state(p).get("pass", "") == e.id)
+	return l.size() > 0 and l.all(func(p): return state(p).get("easy", false) or state(p).get("pass", "") == e.id)
 
 ## Espera a que se resuelva. Falso si la han contrarrestado.
 func resolved(id: String) -> bool:
@@ -538,7 +547,7 @@ func _stack_tick() -> void:
 		_stack_was = sg
 		stack_at = now()
 		return
-	if l[-1].p == pid and (now() - stack_at > stack_wait() or _all_pass(l[-1])):
+	if l[-1].p == pid and (now() - stack_at > stack_wait() or now() - stack_at > 0.9 and _all_pass(l[-1])):
 		unstack(l[-1].id)
 
 ## Acción propia que solo sirve para saber que un trigger ya está hecho.
@@ -687,6 +696,9 @@ func _table_moved() -> void:
 			_commit()
 		if table.active == pid and me.gid == table.gid and int(table.turn) > 0:
 			undo_stack.clear()
+			if me.get("easy", false):
+				me["easy"] = false
+				_commit()
 			my_turn.emit()
 	W.table_moved()
 	if self == Game:
@@ -817,7 +829,7 @@ func _deal() -> void:
 		"zones": {"lib": [], "hand": [], "bf": [], "gy": [], "ex": [], "cmd": []}}, true)
 	me.merge(keep, true)
 	me["cmds"] = []
-	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "xt", "xc"]:
+	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "easy", "xt", "xc"]:
 		me.erase(k)
 	for c in deck.cards:
 		for i in int(c.q):

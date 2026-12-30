@@ -9,7 +9,7 @@ func plan(e: String) -> Dictionary:
 		if p.steps.is_empty(): r.rest.append(o)
 	return r
 func _cien():
-	for c in JSON.parse_string(FileAccess.get_file_as_string("/home/claude/trg/cien.json")):
+	for c in JSON.parse_string(FileAccess.get_file_as_string("/home/claude/trg/" + OS.get_environment("CIEN"))):
 		Cards.db["zz"] = {"n": c.n, "type": c.t, "faces": [{"or": c.o, "text": c.o}]}; var k := {"s": "zz", "n": c.n, "u": "z"}; Watch.cache.clear(); var done := {}
 		print("### ", c.n)
 		for q in Watch.triggers(k):
