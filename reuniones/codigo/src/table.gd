@@ -153,6 +153,7 @@ func _ready() -> void:
 	Game.table_changed.connect(refresh)
 	Game.logged.connect(_log)
 	Game.notice.connect(show_toast)
+	Game.entering.connect(_entering)
 	Game.my_turn.connect(func():
 		show_toast("Es tu turno")
 		if Game.profile.volume:
@@ -585,6 +586,25 @@ func _after_stack(c: Dictionary, eff: String) -> void:
 	await get_tree().process_frame
 	if is_inside_tree():
 		_carry(c, eff, Resolver.shown(c))
+
+## Tierras que entran giradas salvo que pagues vidas, enseñes algo...
+func _entering(u: String, how: Dictionary) -> void:
+	var f := Game.find(u)
+	if f.is_empty():
+		return
+	var v := UI.dialog(self, Cards.display_name(f[2].s, f[2].n), 460, false)
+	if how.has("ask"):
+		var l := UI.label(Resolver.shown(f[2]), 17, UI.SOFT)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		v.add_child(l)
+	v.add_child(UI.button("Pagar %d vidas" % int(how.pay) if how.has("pay") else "Entra enderezada", func():
+		if how.has("pay"):
+			Game.set_life(int(Game.me.life) - int(how.pay))
+		UI.close(v), true))
+	v.add_child(UI.button("Que entre girada", func():
+		Game.edit([u], func(c): c.t = true, "%s entra girada.")
+		UI.close(v)))
 
 ## Los tesoros usados para pagar se sacrifican.
 func paid() -> void:

@@ -8,6 +8,7 @@ signal table_changed
 signal logged(line: Dictionary)
 signal notice(text: String)
 signal my_turn
+signal entering(uid: String, how: Dictionary)   # entra girada, salvo que se haga algo
 signal arrow(data: Dictionary)
 signal revealed(data: Dictionary)
 signal glow(from: String, uid: String)
@@ -993,9 +994,36 @@ func pump(uids: Array, p: int, t: int) -> void:
 	edit(uids, fn, "da %+d/%+d hasta final de turno a " % [p, t] + "%s.")
 	act("pump", uids.size())
 
+# Lo último que ha mandado buscar en la biblioteca, por si lo que encuentra entra girado.
+var seek := ""
+var seek_at := -999.0
+
+func _seek(c: Dictionary) -> void:
+	var t := Combat.text(c)
+	if t.contains("search your library"):
+		seek = t
+		seek_at = now()
+
+func _enter(k: Dictionary, src: String, slow: Array, asks: Array) -> void:
+	if self != Game or me.mode == "manual" or not table.on or k.get("fd", false):
+		return
+	if src == "lib" and now() - seek_at < 90 and Combat.rx("onto the battlefield tapped").search(seek):
+		k.t = true
+		slow.append(tag(k))
+		return
+	var r := Entry.read(k)
+	if r.get("tap", false):
+		k.t = true
+		slow.append(tag(k))
+	elif not r.is_empty():
+		asks.append([k.u, r])
+	_seek(k)
+
 ## o: index, row, tapped, bottom, fd, quiet
 func move(uids: Array, zone: String, o := {}) -> void:
 	mark()
+	var slow: Array = []   # las que entran giradas por su texto
+	var asks: Array = []
 	var names: Array = []
 	var hidden := 0
 	var idx: int = o.get("index", -1)
@@ -1042,6 +1070,8 @@ func move(uids: Array, zone: String, o := {}) -> void:
 				event({"t": "ret", "to": c.o, "gid": me.gid, "card": _clean(c), "zone": zone, "bottom": o.get("bottom", false)})
 				undo_stack.clear()
 				continue
+		if self == Game and (src == "bf" or o.get("spell", false)):
+			_seek(c)
 		var k := _clean(c)
 		if zone == "bf":
 			if o.get("fd", false):
@@ -1059,6 +1089,8 @@ func move(uids: Array, zone: String, o := {}) -> void:
 					acts["remove"] = 1
 				ev.enter.append(_pub(k))
 			_loyalty(k)
+			if src != "bf" and not o.has("tapped"):
+				_enter(k, src, slow, asks)
 			_insert(me.zones.bf, k, idx, int(k.r))
 		else:
 			if zone == "ex" and o.get("fd", false):
@@ -1113,6 +1145,10 @@ func move(uids: Array, zone: String, o := {}) -> void:
 			else:
 				Purse.cast(q[0], q[1])
 	_commit()
+	if slow.size() > 0:
+		say("%s entra girada." % ", ".join(slow))
+	for q in asks:
+		entering.emit(q[0], q[1])
 	for k in ["cast", "land"]:
 		if ev[k].size() > 0:
 			sig({"e": k, "cards": ev[k]})
@@ -1462,6 +1498,7 @@ func add_token(id: String, n: String, count := 1, custom := {}, art := []) -> vo
 			c["x"] = custom
 		dress(c, art if art.size() == 2 else profile.get("fimg", {}).get(n.to_lower(), []))
 		c["r"] = default_row(c)
+		_enter(c, "", [], [])
 		me.zones.bf.append(c)
 	_commit()
 	say("crea %s%s." % [("%d fichas: " % count) if count > 1 else "una ficha: ", tag(c)])
@@ -1502,6 +1539,7 @@ func copy_card(src: Dictionary, count := 1) -> void:
 			c["f"] = src.f
 		c["r"] = default_row(c)
 		_loyalty(c)
+		_enter(c, "", [], [])
 		me.zones.bf.append(c)
 	_commit()
 	say("crea una ficha copia de %s." % tag(c))

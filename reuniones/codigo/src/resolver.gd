@@ -8,6 +8,7 @@ const N := "(an?|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|x|that ma
 
 var t: Control
 var src := {}
+var cur := ""
 
 # ---------------------------------------------------------------- habilidades y conjuros
 
@@ -381,6 +382,7 @@ func run(card: Dictionary, eff: String) -> bool:
 		return false
 	# "esto o lo otro": se pregunta cuál
 	var clean: String = p.eff
+	cur = clean
 	var skip := -1
 	for i in p.steps.size():
 		var s: Dictionary = p.steps[i]
@@ -469,7 +471,9 @@ func _do(k: String, m: PackedStringArray) -> void:
 		"look":
 			t.browse(Game.pid, "lib", 1 if m[1] == "card" else await _amount(m[2]))
 			while t.browser.has("root") and is_instance_valid(t.browser.root) and not t.browser.root.is_queued_for_deletion():
+				Game.seek_at = Game.now()
 				await get_tree().process_frame
+			Game.seek = ""
 		"damagex":
 			var n := await number("¿Cuánto daño? %s" % m[1])
 			if n > 0:
@@ -613,6 +617,8 @@ func _do(k: String, m: PackedStringArray) -> void:
 			Game.edit(_me(), func(c): c.t = true, "gira %s.")
 			Game.act("tap")
 		"search":
+			Game.seek = cur
+			Game.seek_at = Game.now()
 			t.browse(Game.pid, "lib", 0, Combat.rx("\\b(land|forest|plains|island|swamp|mountain)").search(m[1]) != null)
 			while t.browser.has("root") and is_instance_valid(t.browser.root) and not t.browser.root.is_queued_for_deletion():
 				await get_tree().process_frame
