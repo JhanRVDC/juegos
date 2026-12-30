@@ -59,12 +59,15 @@ func from_peer(p: String, m: Dictionary) -> void:
 	for k in peers:
 		if k != p:
 			_mail.append([k, p, x])
+	# en una sala con amigos, los bots hablan por la conexión de quien los pone
+	if not local:
+		_out(m)
 
 func _post() -> void:
 	var l := _mail
 	_mail = []
 	for x in l:
-		if not local:
+		if room == "":
 			return
 		var m = JSON.parse_string(x[2])
 		if x[0] == "":
@@ -131,6 +134,7 @@ func leave() -> void:
 	peers.clear()
 	_mail.clear()
 	local = false
+	paused = false
 	for l in links:
 		if l.ws:
 			if l.ready:
@@ -176,8 +180,8 @@ func _drop(l: Link) -> void:
 		status_changed.emit()
 
 func _process(_d: float) -> void:
+	_post()
 	if local:
-		_post()
 		return
 	var now := _now()
 	for l: Link in links.duplicate():
@@ -279,11 +283,14 @@ func send(msg: Dictionary) -> void:
 	if room == "":
 		return
 	msg["i"] = pid
-	if local:
+	if peers.size() > 0:
 		var x := JSON.stringify(msg)
 		for k in peers:
 			_mail.append([k, pid, x])
-		return
+	if not local:
+		_out(msg)
+
+func _out(msg: Dictionary) -> void:
 	msg["m"] = crypto.generate_random_bytes(6).hex_encode()
 	var raw := JSON.stringify(msg).to_utf8_buffer()
 	var zip := raw.compress(FileAccess.COMPRESSION_DEFLATE)
@@ -325,7 +332,7 @@ func _receive(d: PackedByteArray) -> void:
 		return
 	var raw := plain.slice(4).decompress(size, FileAccess.COMPRESSION_DEFLATE)
 	var msg = JSON.parse_string(raw.get_string_from_utf8())
-	if not msg is Dictionary or not msg.has("m") or msg.get("i") == pid:
+	if not msg is Dictionary or not msg.has("m") or msg.get("i") == pid or peers.has(str(msg.get("i"))):
 		return
 	if seen.has(msg.m):
 		return
@@ -334,3 +341,7 @@ func _receive(d: PackedByteArray) -> void:
 	if seen_order.size() > 3000:
 		seen.erase(seen_order.pop_front())
 	message.emit(str(msg.i), msg)
+	if peers.size() > 0:
+		var x := JSON.stringify(msg)
+		for k in peers:
+			_mail.append([k, str(msg.i), x])

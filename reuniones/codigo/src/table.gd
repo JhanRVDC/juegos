@@ -39,6 +39,10 @@ var chime: AudioStreamPlayer
 var status: Label
 var _rx := RegEx.create_from_string("\\[\\[([^|\\]]*)\\|([^\\]]*)\\]\\]")
 
+var mana := ManaView.new()
+var pile: StackView
+var seen_log := false
+
 func _ready() -> void:
 	set_anchors_preset(PRESET_FULL_RECT)
 	var bb := UI.box(Color(UI.DEEP, 0.9), 3, 10, 1, Color(UI.LINE, 0.6))
@@ -98,6 +102,9 @@ func _ready() -> void:
 			b.add_theme_stylebox_override(k, bx)
 		quick.add_child(b)
 	add_child(quick)
+	add_child(mana)
+	pile = StackView.new(self)
+	add_child(pile)
 	side.add_theme_constant_override("separation", 8)
 	add_child(side)
 	var holder := Control.new()
@@ -167,6 +174,12 @@ func _ready() -> void:
 	Watch.updated.connect(refresh)
 	for l in Game.log_lines:
 		_log(l)
+	seen_log = true
+	var tm := Timer.new()
+	tm.wait_time = 0.4
+	tm.autostart = true
+	tm.timeout.connect(_auto)
+	add_child(tm)
 	refresh()
 
 func _slim(b: Button) -> void:
@@ -283,7 +296,11 @@ func refresh() -> void:
 	arrows.move_to_front()
 	_rect(hand_drop, Rect2(0, size.y - hand_h, main_w, hand_h))
 	_rect(quick, Rect2(8, size.y - hand_h + 8, 120, hand_h - 18))
-	_rect(hand_box, Rect2(136, size.y - hand_h, main_w - 136, hand_h))
+	_rect(mana, Rect2(134, size.y - hand_h + 8, 112, hand_h - 18))
+	mana.queue_redraw()
+	_rect(hand_box, Rect2(250, size.y - hand_h, main_w - 250, hand_h))
+	_rect(pile, Rect2(main_w - 330, 40, 326, size.y - hand_h - 50))
+	pile.sync()
 	_rect(side_bg, Rect2(main_w + 1, 4, SIDE - 5, size.y - 8))
 	_rect(side, Rect2(main_w + 10, 12, SIDE - 23, size.y - 24))
 	for b in boards.values():
@@ -359,8 +376,9 @@ func preview(d: Dictionary) -> void:
 		return
 	big_face = int(d.get("f", 0))
 	var c := {"s": d.s, "n": d.n, "f": big_face}
-	if d.has("x"):
-		c["x"] = d.x
+	for k in ["x", "im", "imf"]:
+		if d.has(k):
+			c[k] = d[k]
 	big.hide_face = false
 	big.get_parent().modulate.a = 1
 	big.setup(c, "", "preview")
@@ -399,7 +417,13 @@ func _log(l: Dictionary) -> void:
 		out += "[url=%s][color=#%s]%s[/color][/url]" % [m.get_string(1), UI.LIGHT.to_html(false), m.get_string(2)]
 		at = m.get_end()
 	out += x.substr(at).replace("[", "[lb]")
-	if l.chat:
+	if l.get("w", false):
+		if not Game.profile.get("warn", true):
+			return
+		log_box.append_text("[bgcolor=#%s][color=#%s][b]![/b][/color] [color=#%s][b]%s[/b][/color] %s[/bgcolor]\n" % [Color("4a2a12").to_html(false), CardView.ALERT.to_html(false), col.lightened(0.25).to_html(false), who, out])
+		if seen_log:
+			show_toast("%s %s" % [Game.pname(l.p), _rx.sub(x, "$2", true)])
+	elif l.chat:
 		log_box.append_text("[bgcolor=#%s][color=#%s][b]%s:[/b][/color] %s[/bgcolor]\n" % [UI.RAISED.to_html(false), col.lightened(0.25).to_html(false), who, out])
 	else:
 		log_box.append_text("[color=#%s][b]%s[/b][/color] [color=#%s]%s[/color]\n" % [col.lightened(0.25).to_html(false), who, UI.SOFT.to_html(false), out])
@@ -521,9 +545,15 @@ func card_double(v: CardView) -> void:
 	if v.zone == "hand" and v.owner_pid == Game.pid:
 		play([v.data.u])
 
-func play(uids: Array) -> void:
+## Lanza o juega. En automático pregunta antes con qué se paga. Falso si se arrepiente.
+func play(uids: Array, effect := true) -> bool:
 	for u in uids:
 		var f := Game.find(u)
+		if f.is_empty():
+			continue
+		if not await bill(u):
+			return false
+		f = Game.find(u)
 		if f.is_empty():
 			continue
 		var ty: String = Cards.db.get(f[2].s, {}).get("type", "").split("//")[0]
@@ -531,9 +561,127 @@ func play(uids: Array) -> void:
 			Game.move([u], "ex" if f[0] == "gy" else "gy", {"quiet": true, "spell": true})
 			Game.say("lanza %s." % Game.tag(f[2]))
 			Game.sig({"e": "cast", "cards": [f[2]]})
+			paid()
+			# contra la IA nadie responde, así que en automático hace su efecto ya
+			var eff := Resolver.spell(f[2])
+			if effect and Game.me.mode == "auto" and uids.size() == 1 and not resolving:
+				var pl := Resolver.plan(eff)
+				if eff.contains("•") or pl.steps.size() > 0 and pl.rest.is_empty():
+					_after_stack(f[2], eff)
 		else:
 			Game.move([u], "bf", {"cast": true})
+			paid()
 	selection = []
+	return true
+
+## El efecto espera a que nadie responda.
+func _after_stack(c: Dictionary, eff: String) -> void:
+	if not Net.local:
+		var l: Array = Game.me.get("stack", []).filter(func(e): return e.u == c.u)
+		if l.size() > 0 and not await Game.resolved(l[-1].id):
+			return
+		while resolving:
+			await get_tree().process_frame
+	await get_tree().process_frame
+	if is_inside_tree():
+		_carry(c, eff, Resolver.shown(c))
+
+## Los tesoros usados para pagar se sacrifican.
+func paid() -> void:
+	Purse.other = false
+	Purse.chosen = null
+	if Purse.eaten.size() > 0:
+		var l := Purse.eaten
+		Purse.eaten = []
+		Game.move(l, "gy", {"sac": true})
+
+## ¿Con qué pagas? Solo en automático, y solo si hay algo que elegir.
+func bill(uid: String) -> bool:
+	Purse.chosen = null
+	Purse.other = false
+	Purse.eaten = []
+	var f := Game.find(uid)
+	if Game.me.mode != "auto" or not Game.in_game() or not f[0] in ["hand", "cmd"] or Game.default_row(f[2]) == 2:
+		return true
+	var d := Purse.price(f[2], f[0])
+	if int(Purse.solve(d, Purse.keys()).miss) == 0 and int(d.x) == 0:
+		return true
+	var all := Purse.sources(f[2], true)
+	var on: Array = Purse.suggest(d, f[2]).map(func(x): return x[0].u)
+	# una sola forma de pagar: no hace falta preguntar
+	var alike := {}
+	for x in all:
+		alike[str(x[1]) + str(x[0].n)] = true
+	if on.size() > 0 and int(d.x) == 0 and (alike.size() == 1 or on.size() == all.size()):
+		Purse.chosen = on
+		return true
+	var v := UI.dialog(self, "¿Con qué pagas %s?" % Cards.display_name(f[2].s, f[2].n), 860, false)
+	var st := {"done": false, "v": false}
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 14)
+	v.add_child(top)
+	var cost := ManaCost.new()
+	cost.syms = ManaCost.split_cost(str(Cards.db.get(f[2].s, {}).get("mana", "")))
+	cost.custom_minimum_size = Vector2(18.5 * cost.syms.size() + 4, 26)
+	top.add_child(cost)
+	var info := UI.label("", 18, UI.SOFT)
+	top.add_child(info)
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(860, 400 if all.size() > 7 else 175)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	var g := HFlowContainer.new()
+	g.size_flags_horizontal = SIZE_EXPAND_FILL
+	g.add_theme_constant_override("h_separation", 10)
+	g.add_theme_constant_override("v_separation", 10)
+	sc.add_child(g)
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 10)
+	var end := func(yes: bool):
+		st.v = yes
+		st.done = true
+		UI.close(v)
+	var ok := UI.button("Pagar", func():
+		Purse.chosen = on
+		end.call(true), true)
+	foot.add_child(ok)
+	foot.add_child(UI.button("Pagar de otra forma", func():
+		Purse.chosen = on
+		Purse.other = true
+		end.call(true)))
+	foot.add_child(UI.button("No lanzarla", func(): end.call(false)))
+	var upd := func():
+		var l: Array = all.filter(func(x): return on.has(x[0].u))
+		var s := Purse.solve(d, Purse._sum(l))
+		ok.disabled = int(s.miss) > 0
+		info.text = "Falta pagar %d" % int(s.miss) if int(s.miss) > 0 else ("X = %d" % int(s.rest.size() / int(d.x)) if int(d.x) > 0 else ("Sobra %d de maná" % s.rest.size() if s.rest.size() > 0 else "Pagado justo"))
+	for x in all:
+		var b := Button.new()
+		b.flat = true
+		b.custom_minimum_size = Vector2(110, 110 * CardView.RATIO)
+		g.add_child(b)
+		var cv := CardView.new()
+		cv.mouse_filter = MOUSE_FILTER_IGNORE
+		b.add_child(cv)
+		cv.setup(x[0], "", "pay")
+		cv.place(Vector2.ZERO, b.custom_minimum_size, 0, false)
+		var look := func():
+			cv.selected = on.has(x[0].u)
+			cv.modulate = Color.WHITE if cv.selected else Color(0.5, 0.5, 0.5)
+			cv.over.queue_redraw()
+		look.call()
+		b.pressed.connect(func():
+			if on.has(x[0].u):
+				on.erase(x[0].u)
+			else:
+				on.append(x[0].u)
+			look.call()
+			upd.call())
+	v.add_child(foot)
+	upd.call()
+	while is_instance_valid(v) and v.is_inside_tree() and not st.done:
+		await get_tree().process_frame
+	return st.v
 
 func start_drag(v: CardView, p := Vector2.ZERO):
 	var u := group(v)
@@ -667,6 +815,11 @@ func card_menu(v: CardView) -> void:
 		it.append(["Quitar el aviso", func(): Watch.dismiss(d.u)])
 		it.append(["No avisar más de esta carta", func(): Watch.mute(d)])
 		it.append("-")
+	if u.size() == 1:
+		var ef := _effect_items(d, z)
+		if ef.size() > 0:
+			it.append_array(ef)
+			it.append("-")
 	var many := " (%d)" % u.size() if u.size() > 1 else ""
 	var heap: Array = boards[Game.pid].pile_of.get(d.u, []).filter(func(x): return Game.find(x).size() > 0) if z == "bf" and v.owner_pid == Game.pid else []
 	if heap.size() > 1 and u.size() == 1:
@@ -692,10 +845,12 @@ func card_menu(v: CardView) -> void:
 		if two and not d.get("fd", false):
 			it.append(["Dar la vuelta", func(): _transform(u)])
 		if Watch.triggers(d).size() > 0:
-			it.append(["Hacer un trigger a mano", _by_hand_items(d)])
+			it.append(["Hacer un trigger a mano" + ("..." if Watch.triggers(d).size() > 1 else ""), func(): choose_trigger(d)])
 		it.append(["Contadores", _counter_items(d, u)])
 		it.append(["Fuerza y resistencia", _pump_items(d, u)])
 		it.append(["Efecto para toda la mesa...", func(): _fx_dialog(d)])
+		if d.get("k", false) and not d.get("fd", false):
+			it.append(["Cambiar la imagen...", func(): _art_dialog(d)])
 		it.append("-")
 		it.append(["Sacrificar" + many, func(): Game.move(u, "gy", {"sac": true})])
 		it.append(["Al cementerio" + many, func(): Game.move(u, "gy")])
@@ -743,17 +898,205 @@ func _trigger_items(d: Dictionary) -> Array:
 	var cut := func(x: String) -> String: return x if x.length() < 64 else x.left(61) + "..."
 	var it: Array = []
 	var due := Watch.waiting(d.u)
-	for p in due:
+	if due.size() == 1:
+		var p: Dictionary = due[0]
 		var times: int = maxi(1, int(p.get("times", 1)))
 		it.append(["Resolver trigger%s: %s" % [" (%d veces)" % times if times > 1 else "", cut.call(Watch.text_of(p))], func(): resolve_trigger(d, p)])
+	elif due.size() > 1:
+		it.append(["Resolver trigger (%d)..." % due.size(), func(): choose_trigger(d)])
 	if it.size() > 0:
 		it.append("-")
 	return it
 
-## Cualquier trigger de la carta, aunque no haya constado que saltara.
-func _by_hand_items(d: Dictionary) -> Array:
-	var cut := func(x: String) -> String: return x if x.length() < 64 else x.left(61) + "..."
-	return Watch.triggers(d).map(func(q): return [cut.call(Watch.text_of({"u": d.u, "i": q.i})), func(): resolve_trigger(d, {"u": d.u, "i": q.i})])
+## Con varios, se elige en una ventana donde se lee cada uno entero.
+func choose_trigger(d: Dictionary) -> void:
+	var due := Watch.waiting(d.u)
+	var rest: Array = Watch.triggers(d).filter(func(q): return not due.any(func(p): return p.i == q.i)).map(func(q): return {"u": d.u, "i": q.i})
+	var l: Array = []
+	for p in due:
+		var times: int = maxi(1, int(p.get("times", 1)))
+		l.append([Watch.text_of(p), "Ha saltado %d veces" % times if times > 1 else "Ha saltado", func(): resolve_trigger(d, p)])
+	for p in rest:
+		l.append([Watch.text_of(p), "", func(): resolve_trigger(d, p)])
+	if l.size() == 1:
+		l[0][2].call()
+	elif l.size() > 1:
+		_choose("¿Qué trigger haces?", l)
+
+## l: [[texto, nota, lo que hace], ...]
+func _choose(title: String, l: Array) -> void:
+	var v := UI.dialog(self, title, 720)
+	for x in l:
+		if x[1] != "":
+			v.add_child(UI.label(x[1], 15, UI.LIGHT))
+		var b := UI.button(x[0], func():
+			UI.close(v)
+			x[2].call(), x[1] != "")
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(700, 0)
+		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		v.add_child(b)
+
+## Habilidades que se activan pagando, y lo que dice un conjuro o instantáneo.
+func _effect_items(d: Dictionary, z: String) -> Array:
+	var cut := func(x: String) -> String: return x if x.length() < 70 else x.left(67) + "..."
+	var it: Array = []
+	var abs := Resolver.abilities(d).filter(func(a): return a.zone == z)
+	if abs.size() == 1:
+		it.append(["Usar: " + cut.call(abs[0].text), func(): use_ability(d, abs[0])])
+	elif abs.size() > 1:
+		it.append(["Usar una habilidad...", func(): _choose("¿Qué habilidad usas?", abs.map(func(a): return [a.text, "", func(): use_ability(d, a)]))])
+	if z != "bf" and Resolver.spell(d) != "":
+		if z == "hand" or z == "cmd":
+			it.append(["Lanzar y hacer su efecto", func():
+				if not await play([d.u], false):
+					return
+				_after_stack(d, Resolver.spell(d))])
+		elif z == "gy":
+			it.append(["Hacer su efecto", func():
+				Game.say("hace el efecto de %s." % Game.tag(d))
+				_carry(d, Resolver.spell(d), Resolver.shown(d))])
+	return it
+
+func use_ability(d: Dictionary, a: Dictionary) -> void:
+	if resolving:
+		show_toast("Acaba antes con el efecto de ahora")
+		return
+	resolving = true
+	var r := Resolver.new(self)
+	add_child(r)
+	var ok: bool = await r.pay(d, a)
+	r.queue_free()
+	resolving = false
+	if ok:
+		var id := Game.stack_push(d, "abil") if not a.eff.begins_with("add ") else ""
+		if id != "" and not Net.local and not await Game.resolved(id):
+			return
+		await _carry(d, a.eff, a.text)
+
+## Hace un efecto y, si no lo entiende, enseña el texto.
+func _carry(d: Dictionary, eff: String, say: String, times := 1) -> void:
+	if resolving:
+		show_toast("Acaba antes con el efecto de ahora")
+		return
+	resolving = true
+	var kept: Array = Watch.pend.duplicate(true)
+	var stored: Array = Watch.credits.duplicate(true)
+	var r := Resolver.new(self)
+	add_child(r)
+	var ok := true
+	for i in times:
+		ok = await r.run(d, eff) and ok
+	r.queue_free()
+	for k in kept:
+		if not Watch.pend.any(func(x): return x.u == k.u and x.i == k.i):
+			Watch.pend.append(k)
+	Watch.credits = stored
+	Watch.updated.emit()
+	resolving = false
+	if not ok:
+		_by_you(say)
+
+func _by_you(say: String) -> void:
+	var v := UI.dialog(self, "Este tienes que hacerlo tú", 560)
+	var l := UI.label(say, 19)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	v.add_child(l)
+
+# ---------------------------------------------------------------- modo automático
+
+var _auto_key := ""
+var _auto_on := false
+
+func _busy() -> bool:
+	return resolving or _auto_on or get_children().any(func(c): return c is ColorRect and c.visible and not c.is_queued_for_deletion() and c.z_index >= 20)
+
+## Endereza, roba y hace los triggers que entiende. Lo demás lo deja con su aviso.
+func _auto() -> void:
+	if Game.me.mode != "auto" or not Game.in_game() or Net.paused or Game.me.dead or _busy() or get_viewport().gui_is_dragging():
+		return
+	_auto_on = true
+	await _auto_step()
+	_auto_on = false
+
+var _keep: PanelContainer
+
+## La mano inicial la decide el jugador antes de que nada se mueva.
+func _ask_keep() -> bool:
+	if Game.me.get("kept", "") == Game.me.gid or int(Game.table.turn) > 1:
+		if is_instance_valid(_keep):
+			_keep.queue_free()
+		return true
+	if not is_instance_valid(_keep):
+		_keep = PanelContainer.new()
+		_keep.z_index = 5
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 10)
+		_keep.add_child(h)
+		h.add_child(UI.label("¿Te quedas esta mano?", 18))
+		h.add_child(UI.button("Me la quedo", func(): Game.set_me({"kept": Game.me.gid}), true))
+		h.add_child(UI.button("Mulligan", Game.mulligan))
+		add_child(_keep)
+		_keep.reset_size()
+	_keep.position = Vector2(hand_box.position.x + (hand_box.size.x - _keep.size.x) / 2, hand_box.position.y - _keep.size.y - 6)
+	return false
+
+func _auto_step() -> void:
+	# mientras haya algo en la pila, los demás pueden responder
+	if not Net.local and Game.stack_all().any(func(e): return e.kind != "trig"):
+		return
+	if not _ask_keep():
+		return
+	await _auto_triggers()
+	var key := Game._turn_key()
+	if Game.table.active != Game.pid or int(Game.table.turn) < 1 or _auto_key == key:
+		return
+	_auto_key = key
+	if int(Game.table.phase) > 0:
+		return
+	if Game.me.zones.bf.any(func(c): return c.t and not c.get("nu", false)):
+		Game.untap_all()
+	for ph in [1, 2, 3]:
+		await get_tree().create_timer(0.45).timeout
+		if not is_inside_tree() or Game._turn_key() != key or int(Game.table.phase) != ph - 1 or Game.me.mode != "auto":
+			return
+		Game.set_phase(ph)
+		if ph == 2:
+			Game.draw_cards(1)
+		await _auto_triggers()
+
+func _auto_triggers() -> void:
+	for i in 40:
+		var l: Array = Watch.pend.filter(func(p): return not p.get("skip", false))
+		if l.is_empty() or not is_inside_tree():
+			return
+		var p: Dictionary = l[0]
+		p["skip"] = true
+		var f := Game.find(p.u)
+		if p.u != Watch.MONARCH and f.is_empty():
+			continue
+		var d: Dictionary = {} if f.is_empty() else f[2]
+		var eff := "draw a card"
+		if p.u != Watch.MONARCH:
+			for q in Watch.triggers(d):
+				if q.i == p.i:
+					eff = q.eff
+			var pl := Resolver.plan(eff)
+			if not eff.contains("•") and (pl.steps.is_empty() or pl.rest.size() > 0):
+				continue
+			if eff.contains("you may"):
+				var r := Resolver.new(self)
+				add_child(r)
+				var yes := await r._pick_one(Watch.text_of(p), [Lang.x("Hacerlo")], true, "No hacerlo")
+				r.queue_free()
+				if yes == "":
+					Watch.done(p)
+					continue
+		if Watch.pend.has(p):
+			await resolve_trigger(d, p)
+		await get_tree().create_timer(0.25).timeout
 
 func resolve_trigger(d: Dictionary, p: Dictionary) -> void:
 	if resolving:
@@ -770,29 +1113,11 @@ func resolve_trigger(d: Dictionary, p: Dictionary) -> void:
 				break
 	var say := Watch.text_of(p)
 	Watch.done(p)
-	# lo que haga este trigger no debe dar por hechos otros que esperan
-	var kept: Array = Watch.pend.duplicate(true)
-	var stored: Array = Watch.credits.duplicate(true)
 	if p.u != Watch.MONARCH:
 		Game.say("resuelve el trigger de %s." % Game.tag(d))
-	var r := Resolver.new(self)
-	add_child(r)
-	var ok := true
-	for i in maxi(1, int(p.get("times", 1))):
-		ok = await r.run(d, eff) and ok
-	r.queue_free()
-	for k in kept:
-		if not Watch.pend.any(func(x): return x.u == k.u and x.i == k.i):
-			Watch.pend.append(k)
-	Watch.credits = stored
-	Watch.updated.emit()
+		Game.stack_push(d, "trig")
 	resolving = false
-	if not ok:
-		var v := UI.dialog(self, "Este tienes que hacerlo tú", 560)
-		var l := UI.label(say, 19)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		v.add_child(l)
+	await _carry(d, eff, say, maxi(1, int(p.get("times", 1))))
 var resolving := false
 
 ## Todos los que ya han saltado, uno detrás de otro.
@@ -839,6 +1164,34 @@ func _double_items(u: Array) -> Array:
 	return [["Solo la fuerza", func(): Game.double_power(u, true, false)], ["Solo la resistencia", func(): Game.double_power(u, false, true)],
 		["Fuerza y resistencia", func(): Game.double_power(u, true, true)]]
 
+func _base_dialog(u: Array) -> void:
+	if u.is_empty():
+		return
+	var f := Game.find(u[0])
+	if f.is_empty():
+		return
+	var now := Combat.pt(f[2]) - Combat.extra(f[2]) - Aura.bonus(f[2])
+	var v := UI.dialog(self, "Fuerza y resistencia base", 440)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	v.add_child(h)
+	var n: Array = []
+	for i in 2:
+		var s := SpinBox.new()
+		s.max_value = 999
+		s.value = [now.x, now.y][i]
+		if i == 1:
+			h.add_child(UI.label("/", 22))
+		h.add_child(s)
+		n.append(s)
+	v.add_child(UI.label("Los contadores y los +1/+1 se suman encima.", 16, UI.SOFT))
+	for k in [[true, "Hasta final de turno"], [false, "Mientras siga en la mesa"]]:
+		v.add_child(UI.button(k[1], func():
+			for s in n:
+				s.apply()
+			Game.set_base(u, int(n[0].value), int(n[1].value), k[0])
+			UI.close(v), k[0]))
+
 func _pump_items(d: Dictionary, u: Array) -> Array:
 	var list := func(fixed: bool) -> Array:
 		var o: Array = []
@@ -847,11 +1200,14 @@ func _pump_items(d: Dictionary, u: Array) -> Array:
 		o.append(["Otra cantidad...", func(): _pump_ask(u, fixed)])
 		return o
 	var it: Array = [["Hasta final de turno", list.call(false)], ["Mientras siga en la mesa", list.call(true)]]
+	it.append(["Cambiar la base...", func(): _base_dialog(u)])
 	it.append(["Duplicar", _double_items(u)])
 	it.append(["Dar habilidades...", func(): _grant_dialog(u)])
-	if d.has("tp") or d.has("pp") or d.has("tk") or d.has("pk"):
+	if d.has("tp") or d.has("pp") or d.has("tk") or d.has("pk") or d.has("bp") or d.has("bt"):
 		it.append(["Quitar los cambios", func(): Game.edit(u, func(c):
 			c.erase("tp")
+			c.erase("bp")
+			c.erase("bt")
 			c.erase("pp")
 			c.erase("tk")
 			c.erase("pk"))])
@@ -1355,6 +1711,7 @@ func player_menu(p: String) -> void:
 				Game.say("es el monarca." if Game.me.monarch else "deja de ser el monarca.")],
 			"-",
 			["Dar algo a todas mis criaturas...", func(): _grant_dialog(Game.me.zones.bf.filter(Game.is_creature).map(func(c): return c.u))],
+			["Cambiar la base de todas mis criaturas...", func(): _base_dialog(Game.me.zones.bf.filter(Game.is_creature).map(func(c): return c.u))],
 			["Duplicar en todas mis criaturas", _double_items(Game.me.zones.bf.filter(Game.is_creature).map(func(c): return c.u)) + ["-",
 				["Los contadores +1/+1", func(): Game.double_counters(Game.me.zones.bf.filter(Game.is_creature).map(func(c): return c.u), "+1/+1")],
 				["Todos sus contadores", func(): Game.double_counters(Game.me.zones.bf.filter(Game.is_creature).map(func(c): return c.u))],
@@ -1424,10 +1781,15 @@ func dice_menu() -> void:
 
 func main_menu() -> void:
 	var it: Array = [
-		["Quitar los avisos de triggers" if Game.me.mode == "ayudas" else "Poner los avisos de triggers", Game.toggle_mode],
+		["Modo de juego", [["auto", "Automático"], ["ayudas", "Con avisos"], ["manual", "Manual"]].map(func(k): return [Lang.x(k[1]) + (" (%s)" % Lang.x("ahora") if Game.me.mode == k[0] else ""), func():
+			Game.set_mode(k[0])
+			_auto_key = Game._turn_key()])],
 		["Deshacer (Ctrl+Z)", Game.undo],
 		["Enderezar todo (U)", Game.untap_all],
 		["Atajos y ayuda (F1)", help],
+		["Quitar los avisos de trampas" if Game.profile.get("warn", true) else "Poner los avisos de trampas", func():
+			Game.profile["warn"] = not Game.profile.get("warn", true)
+			Game.save_profile()],
 		["Quitar el sonido" if Game.profile.volume else "Poner el sonido", func():
 			Game.profile.volume = not Game.profile.volume
 			Game.save_profile()],
@@ -1438,7 +1800,7 @@ func main_menu() -> void:
 			show_toast("Código copiado")],
 		"-",
 	]
-	if Net.local:
+	if Net.local or Net.peers.size() > 0:
 		it.append(["Ritmo de la IA", [["Tranquilo", func(): Net.pace = 1.6], ["Normal", func(): Net.pace = 1.0], ["Rápido", func(): Net.pace = 0.45]]])
 	elif Game.is_host():
 		it.append(["Terminar y volver a la sala", func(): _confirm("¿Terminar la partida para todos?", "Terminar", Game.new_game)])
@@ -1538,7 +1900,7 @@ func token_dialog() -> void:
 	var info := UI.label("Las que crea tu mazo:", 16, UI.SOFT)
 	v.add_child(info)
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(900, clampf(size.y - 380, 240, 440))
+	sc.custom_minimum_size = Vector2(900, clampf(size.y - 520, 210, 440))
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(sc)
 	var g := GridContainer.new()
@@ -1557,11 +1919,28 @@ func token_dialog() -> void:
 			cv.mouse_filter = MOUSE_FILTER_IGNORE
 			h.add_child(cv)
 			g.add_child(h)
-			cv.setup({"s": id, "n": Cards.db.get(id, {}).get("n", "")}, "", "token")
+			if id is Dictionary:
+				# una de las tuyas
+				var c := {"s": "", "n": id.n, "x": id.x}
+				Game.dress(c, id.art)
+				cv.setup(c, "", "token")
+				h.pressed.connect(func():
+					Game.add_token("", id.n, int(n.value), id.x, id.art)
+					UI.close(v))
+				var x := UI.button("x", func():
+					Game.profile["fichas"] = Game.profile.get("fichas", []).filter(func(q): return q != id)
+					Game.save_profile()
+					h.queue_free())
+				x.tooltip_text = "Quitar de tu perfil"
+				x.position = Vector2(106, 4)
+				x.size = Vector2(30, 28)
+				h.add_child(x)
+			else:
+				cv.setup({"s": id, "n": Cards.db.get(id, {}).get("n", "")}, "", "token")
+				h.pressed.connect(func():
+					Game.add_token(id, Cards.db.get(id, {}).get("n", "Ficha"), int(n.value))
+					UI.close(v))
 			cv.place(Vector2.ZERO, h.custom_minimum_size, 0, false)
-			h.pressed.connect(func():
-				Game.add_token(id, Cards.db.get(id, {}).get("n", "Ficha"), int(n.value))
-				UI.close(v))
 	var mine: Array = []
 	var names := {}
 	for z in Game.me.zones:
@@ -1570,9 +1949,12 @@ func token_dialog() -> void:
 				if not names.has(t.n + t.type):
 					names[t.n + t.type] = true
 					mine.append(t.id)
-	if mine.is_empty():
+	var saved: Array = Game.profile.get("fichas", [])
+	if saved.size() > 0:
+		info.text = "Las tuyas y las que crea tu mazo:"
+	elif mine.is_empty():
 		info.text = "Tu mazo no crea fichas conocidas. Búscala arriba o invéntala abajo."
-	show.call(mine)
+	show.call(saved + mine)
 	q.text_submitted.connect(func(t: String):
 		info.text = "Buscando..."
 		var ids: Array = []
@@ -1586,21 +1968,106 @@ func token_dialog() -> void:
 			return
 		info.text = "Pulsa una ficha para crearla:" if ids.size() > 0 else "No hay ninguna ficha con ese nombre. Prueba en inglés o invéntala abajo."
 		show.call(ids))
+	v.add_child(UI.label("Inventar una ficha", 20, UI.TEXT, UI.display))
 	var own := HBoxContainer.new()
 	own.add_theme_constant_override("separation", 10)
 	v.add_child(own)
 	var fields: Array = []
-	for f in [["Nombre", 220], ["Tipo, por ejemplo Criatura", 230], ["Fuerza", 90], ["Resist.", 90]]:
+	for f in [["Nombre", 200], ["Tipo, por ejemplo Criatura", 230], ["Fuerza", 90], ["Resist.", 90], ["Texto, por ejemplo Vuela", 240]]:
 		var l := LineEdit.new()
 		l.placeholder_text = f[0]
 		l.custom_minimum_size.x = f[1]
 		own.add_child(l)
 		fields.append(l)
-	own.add_child(UI.button("Crear ficha propia", func():
-		var nm: String = fields[0].text if fields[0].text != "" else "Ficha"
-		Game.add_token("", nm.left(30), int(n.value), {"type": fields[1].text if fields[1].text != "" else "Criatura", "p": fields[2].text, "t": fields[3].text})
-		UI.close(v)))
+	fields[4].size_flags_horizontal = SIZE_EXPAND_FILL
+	var pic := _art_row(v, "", false)
+	var make := UI.button("Crear ficha propia", func(): pass, true)
+	pic[2].add_child(make)
+	make.pressed.connect(func():
+		var nm: String = (fields[0].text if fields[0].text != "" else "Ficha").left(30)
+		var x := {"type": fields[1].text if fields[1].text != "" else "Criatura", "p": fields[2].text, "t": fields[3].text, "text": fields[4].text}
+		make.disabled = true
+		var art = await _art_ready(pic, info)
+		if not is_instance_valid(make):
+			return
+		make.disabled = false
+		if art == null:
+			return
+		var one := {"n": nm, "x": x, "art": art}
+		Game.profile["fichas"] = ([one] + Game.profile.get("fichas", []).filter(func(k): return k != one)).slice(0, 40)
+		Game.save_profile()
+		Game.add_token("", nm, int(n.value), x, art)
+		UI.close(v))
 	q.grab_focus()
+
+## Fila para pegar el enlace de una imagen: [enlace, forma, fila]
+func _art_row(v: VBoxContainer, url: String, full: bool) -> Array:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	var e := LineEdit.new()
+	e.placeholder_text = "Enlace de una imagen, si quieres"
+	e.text = url
+	e.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(e)
+	var o := OptionButton.new()
+	o.add_item("Con marco y nombre")
+	o.add_item("La imagen es la carta entera")
+	o.select(1 if full else 0)
+	row.add_child(o)
+	return [e, o, row]
+
+## Descarga la imagen antes de usarla. Devuelve [enlace, entera], o null si no se puede.
+func _art_ready(row: Array, info: Label) -> Variant:
+	var url: String = row[0].text.strip_edges()
+	var full: bool = row[1].selected == 1
+	if url == "":
+		return ["", false]
+	if url.begins_with("http://"):
+		url = "https://" + url.substr(7)
+	elif not url.begins_with("https://"):
+		url = "https://" + url
+	info.text = "Descargando la imagen..."
+	info.add_theme_color_override("font_color", UI.SOFT)
+	var err: String = "" if Cards.web_tex.get(("card" if full else "tok") + url) else await Cards.load_web(url, "card" if full else "tok")
+	if is_instance_valid(info) and err != "":
+		info.text = err
+		info.add_theme_color_override("font_color", UI.DANGER)
+	return [url, full] if err == "" else null
+
+func _art_dialog(d: Dictionary) -> void:
+	var v := UI.dialog(self, "Imagen de la ficha", 820)
+	var row := _art_row(v, d.get("im", ""), d.get("imf", false))
+	row[0].placeholder_text = "Pega el enlace de una imagen"
+	var keep := CheckBox.new()
+	keep.text = "Usarla también en las próximas fichas con este nombre"
+	keep.button_pressed = true
+	v.add_child(keep)
+	var info := UI.label("La verán todos los de la partida.", 16, UI.SOFT)
+	v.add_child(info)
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 10)
+	v.add_child(foot)
+	var b := UI.button("Poner la imagen", func(): pass, true)
+	foot.add_child(b)
+	var go := func(_x = null):
+		if row[0].text.strip_edges() == "" or b.disabled:
+			return
+		b.disabled = true
+		var art = await _art_ready(row, info)
+		if not is_instance_valid(b):
+			return
+		b.disabled = false
+		if art:
+			Game.dress_all(d, art, keep.button_pressed)
+			UI.close(v)
+	b.pressed.connect(go)
+	row[0].text_submitted.connect(go)
+	if d.has("im"):
+		foot.add_child(UI.button("Quitar la imagen", func():
+			Game.dress_all(d, [], false)
+			UI.close(v)))
+	row[0].grab_focus()
 
 # ---------------------------------------------------------------- contra la IA
 
@@ -1625,13 +2092,17 @@ func _check_end() -> void:
 
 ## La IA te pide algo: perder vidas, mandar una carta al cementerio, bloquear...
 func _asked(from: String, e: Dictionary) -> void:
-	if e.t != "ask" or not Game.is_bot(from) and not str(e.get("act", "")) in ["life", "draw", "mill", "discard", "sac", "wipe", "gy", "ex", "hand", "lib", "take", "tap", "count"]:
+	if e.t != "ask" or not Game.is_bot(from) and not str(e.get("act", "")) in ["life", "draw", "mill", "discard", "sac", "wipe", "gy", "ex", "hand", "lib", "take", "tap", "count", "counter"]:
 		return
 	if e.get("ok", false) and Game.is_bot(from):
 		Game.obey(e)
 		return
 	if e.act == "attack":
 		_blocks(from, e)
+		return
+	if e.act == "counter":
+		Game.obey(e)
+		Game.tell(from, {}, "done")
 		return
 	var mine: Array = e.get("u", []).map(func(u): return Game.find(u)).filter(func(f): return not f.is_empty()).map(func(f): return f[2])
 	if e.has("u") and mine.is_empty():
@@ -1649,7 +2120,7 @@ func _asked(from: String, e: Dictionary) -> void:
 		var cv := CardView.new()
 		o.add_child(cv)
 		row.add_child(o)
-		cv.setup({"s": c.s, "n": c.n}.merged({"x": c.x} if c.has("x") else {}), "", "reveal")
+		cv.setup(c.merged({"t": false}, true), "", "reveal")
 		cv.place(Vector2.ZERO, o.custom_minimum_size, 0, false)
 	var n := absi(int(e.get("n", 0)))
 	var what: String = {"gy": "Al cementerio", "ex": "Al exilio", "hand": "A la mano", "lib": "A la biblioteca", "take": "Dar el control", "life": "Perder %d" % n if int(e.get("n", 0)) < 0 else "Ganar %d" % n,

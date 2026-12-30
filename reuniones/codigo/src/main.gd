@@ -30,7 +30,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -478,6 +478,8 @@ func solo_dialog() -> void:
 	var on: OptionButton = opt.call("Rivales", ["1", "2", "3"], int(pf.get("n", 3)) - 1)
 	var ob: OptionButton = opt.call("Bracket", range(1, 6).map(func(i): return "%d, %s" % [i, Level.NAMES[i]]), int(pf.get("b", Level.measure(decks[last]).b)) - 1)
 	var oq: OptionButton = opt.call("Sus mazos", ["Públicos de ese bracket, de Archidekt", "Los míos guardados"], int(pf.get("q", 0)))
+	var modes := ["auto", "ayudas", "manual"]
+	var om: OptionButton = opt.call("Modo de juego", ["Automático", "Con avisos", "Manual"], modes.find(Game.profile.get("mode", "ayudas")))
 	var os: OptionButton = opt.call("Ritmo", ["Tranquilo", "Normal", "Rápido"], int(pf.get("s", 1)))
 	var msg := UI.label("La IA juega tierras, hechizos, ataques y bloqueos sencillos. No entiende todas las cartas: si se salta algo, dile qué hacer con clic derecho sobre ella o sus cartas.", 16, UI.SOFT)
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -489,6 +491,7 @@ func solo_dialog() -> void:
 		go.disabled = true
 		var b := ob.selected + 1
 		var n := on.selected + 1
+		Game.profile["mode"] = modes[om.selected]
 		Game.profile["solo"] = {"n": n, "b": b, "q": oq.selected, "s": os.selected}
 		Game.save_profile()
 		var mine: Dictionary = decks[od.selected]
@@ -511,6 +514,59 @@ func solo_dialog() -> void:
 			used.append(d.get("file", ""))
 			riv.append({"name": names[i], "deck": d})
 		start_solo(mine, riv, b, [1.6, 1.0, 0.45][os.selected]))
+
+## Bots para las sillas libres de una sala con amigos.
+func bot_dialog() -> void:
+	var free := 4 - Game.players().filter(func(p): return Game.online(p)).size()
+	if free < 1:
+		return
+	var decks := Cards.list_decks()
+	var ref: Dictionary = Game.deck if Game.deck.has("cards") else (decks[0] if decks.size() > 0 else {})
+	var v := UI.dialog(self, "Rellenar huecos con bots", 560)
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 18)
+	g.add_theme_constant_override("v_separation", 12)
+	v.add_child(g)
+	var opt := func(t: String, l: Array, sel: int) -> OptionButton:
+		g.add_child(UI.label(t, 19))
+		var o := OptionButton.new()
+		o.size_flags_horizontal = SIZE_EXPAND_FILL
+		for x in l:
+			o.add_item(x)
+		o.select(clampi(sel, 0, l.size() - 1))
+		g.add_child(o)
+		return o
+	var on: OptionButton = opt.call("Cuántos", range(1, free + 1).map(func(i): return str(i)), free - 1)
+	var ob: OptionButton = opt.call("Bracket", range(1, 6).map(func(i): return "%d, %s" % [i, Level.NAMES[i]]), (Level.measure(ref).b if ref.size() > 0 else 3) - 1)
+	var oq: OptionButton = opt.call("Sus mazos", ["Públicos de ese bracket, de Archidekt", "Los míos guardados"], 0)
+	var msg := UI.label("Los mueve tu ordenador: si sales de la partida, se paran hasta que vuelvas.", 16, UI.SOFT)
+	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(msg)
+	var go := UI.button("Añadir", func(): pass, true)
+	v.add_child(go)
+	go.pressed.connect(func():
+		go.disabled = true
+		var b := ob.selected + 1
+		var say := func(t: String): if is_instance_valid(msg): msg.text = t
+		var used: Array = []
+		var taken: Array = Game.players().map(func(p): return Game.pname(p))
+		var names: Array = ["Rufo", "Berta", "Tomasa", "Quique", "Nieves", "Lope", "Greta", "Ciro"].filter(func(n): return not taken.has(n))
+		names.shuffle()
+		var room := Net.room
+		for i in on.selected + 1:
+			var d := {}
+			if oq.selected == 0:
+				say.call("Buscando mazos de bracket %d (%d de %d)..." % [b, i + 1, on.selected + 1])
+				d = await Cards.rival_deck(b, say, used, Level.fine(ref).lv if ref.size() > 0 else 0.0)
+			if d.is_empty():
+				d = decks.pick_random() if decks.size() > 0 else ref
+			if not is_instance_valid(go) or Net.room != room or Game.table.on or d.is_empty():
+				return
+			used.append(d.get("file", ""))
+			Net.pace = 1.0
+			Game.add_bot({"name": names[i % names.size()], "deck": d}, b)
+		UI.close(v))
 
 func start_solo(mine: Dictionary, riv: Array, b: int, pace: float) -> void:
 	Net.pace = pace
@@ -1074,15 +1130,21 @@ func lobby() -> void:
 	var modes := _row()
 	r.add_child(modes)
 	var mb := {}
-	for k in [["ayudas", "Mesa con avisos", "Igual que la manual, pero si se te pasa\nun trigger, esa carta lleva un ! amarillo\ndurante el turno. Solo lo ves tú."], ["manual", "Mesa manual", "Nada pasa solo: giras, robas y\nllevas las cuentas tú, como en\nuna mesa de verdad."]]:
+	for k in [["auto", "Automática", "Endereza y roba sola. Al lanzar te\npregunta con qué pagas, y hace los\ntriggers que entiende."], ["ayudas", "Mesa con avisos", "Igual que la manual, pero si se te pasa\nun trigger, esa carta lleva un ! amarillo\ndurante el turno. Solo lo ves tú."], ["manual", "Mesa manual", "Nada pasa solo: giras, robas y\nllevas las cuentas tú, como en\nuna mesa de verdad."]]:
 		var b := Button.new()
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
-		b.custom_minimum_size.y = 128
+		b.custom_minimum_size.y = 172
 		var a := UI.label(k[1], 21, UI.TEXT, UI.bold)
 		a.position = Vector2(16, 10)
 		b.add_child(a)
-		var e := UI.label(k[2], 16, UI.SOFT)
-		e.position = Vector2(16, 42)
+		var e := UI.label(Lang.x(k[2]).replace("\n", " "), 14, UI.SOFT)
+		e.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		e.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		e.set_anchors_preset(Control.PRESET_FULL_RECT)
+		e.offset_left = 14
+		e.offset_right = -10
+		e.offset_top = 40
+		b.clip_contents = true
 		b.add_child(e)
 		b.pressed.connect(func():
 			Game.profile["mode"] = k[0]
@@ -1117,6 +1179,13 @@ func lobby() -> void:
 	var ready := UI.button("Estoy listo", func(): Game.set_me({"ready": not Game.me.ready}), true)
 	ready.custom_minimum_size.y = 48
 	r.add_child(ready)
+	var bots := _row()
+	r.add_child(bots)
+	bots.add_child(UI.button("Rellenar huecos con bots...", func(): bot_dialog()))
+	var fewer := UI.button("Quitar un bot", func():
+		if Net.peers.size() > 0:
+			Game.drop_bot(Net.peers.keys()[-1]))
+	bots.add_child(fewer)
 	var start := UI.button("Empezar la partida", Game.start_game, true)
 	start.custom_minimum_size.y = 52
 	r.add_child(start)
@@ -1143,6 +1212,9 @@ func lobby() -> void:
 		var ps: Array = Game.players().filter(func(p): return Game.online(p))
 		var wait: Array = ps.filter(func(p): return not Game.state(p).get("ready", false)).map(func(p): return "ti" if p == Game.pid else Game.pname(p))
 		start.visible = Game.is_host() and not Game.table.on
+		bots.visible = start.visible
+		bots.get_child(0).disabled = ps.size() >= 4 or on == 0
+		fewer.visible = Net.peers.size() > 0
 		start.disabled = wait.size() > 0 or on == 0
 		if Game.me.mode == "":
 			why.text = "Elige cómo quieres jugar."

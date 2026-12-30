@@ -141,6 +141,8 @@ func add(c: Dictionary) -> Dictionary:
 	for p in c.get("all_parts", []):
 		if p.get("component") == "token":
 			k.tk.append({"id": p.id, "n": p.name, "type": p.get("type_line", "")})
+	if str(k.mana) == "" and c.has("card_faces"):
+		k.mana = c.card_faces[0].get("mana_cost", "")
 	db[k.id] = k
 	asked[k.id] = true
 	dirty = true
@@ -345,26 +347,37 @@ func web_image(url: String, what: String) -> Texture2D:
 
 func load_web(url: String, what: String) -> String:
 	var key := what + url
-	var path := "user://img/w_%s.jpg" % key.sha256_text().left(24)
+	var path := "user://img/w4_%s.jpg" % key.sha256_text().left(24)
+	# el guardado por versiones anteriores, más pequeño: vale mientras llega el bueno
+	var old := "user://img/w_%s.jpg" % key.sha256_text().left(24)
 	var im := Image.new()
-	if FileAccess.file_exists(path) and im.load(path) == OK:
-		pass
+	if FileAccess.file_exists(path):
+		im = await _off(func(): return _ready_jpg(path))
 	else:
+		im = null
+	if im == null:
+		if FileAccess.file_exists(old) and web_tex.get(key) == null:
+			var o: Image = await _off(func(): return _ready_jpg(old))
+			if o:
+				web_tex[key] = ImageTexture.create_from_image(o)
+				web_ready.emit(key)
 		var u := url
 		im = null
 		for step in 2:
 			var h := _http()
-			h.body_size_limit = 15000000
+			h.body_size_limit = 60000000
+			h.timeout = 120
 			if h.request(u, [HEAD[0], "Accept: image/*,text/html"]) != OK:
 				h.queue_free()
 				return "Ese enlace no es válido. Tiene que empezar por https://"
 			var r: Array = await h.request_completed
 			h.queue_free()
 			if r[0] == HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED:
-				return "La imagen pesa demasiado. El máximo son 15 MB."
+				return "La imagen pesa demasiado. El máximo son 60 MB."
 			if r[0] != HTTPRequest.RESULT_SUCCESS or r[1] != 200:
 				return "No he podido descargar la imagen (%s)." % ("error %d" % r[1] if r[0] == 0 else "sin respuesta")
-			im = decode(r[3])
+			var raw: PackedByteArray = r[3]
+			im = await _off(func(): return _fit_web(decode(raw), what, path))
 			if im:
 				break
 			# es una página: se busca su imagen principal
@@ -374,21 +387,49 @@ func load_web(url: String, what: String) -> String:
 			u = m.get_string(1).replace("&amp;", "&")
 		if im == null:
 			return "Ahí no hay ninguna imagen JPG, PNG o WebP. Copia la dirección de la imagen, no la de la página."
-		im.decompress()
-		im.convert(Image.FORMAT_RGB8)
-		if what == "back":
-			var w := mini(im.get_width(), int(im.get_height() / CardView.RATIO))
-			var hh := mini(im.get_height(), int(w * CardView.RATIO))
-			im = im.get_region(Rect2i((im.get_width() - w) / 2, (im.get_height() - hh) / 2, w, hh))
-		var big := 1920.0 if what == "mat" else 680.0
-		var k := big / maxf(im.get_width(), im.get_height())
-		if k < 1.0:
-			im.resize(maxi(1, int(im.get_width() * k)), maxi(1, int(im.get_height() * k)), Image.INTERPOLATE_LANCZOS)
-		im.save_jpg(path, 0.9)
-	im.generate_mipmaps()
 	web_tex[key] = ImageTexture.create_from_image(im)
 	web_ready.emit(key)
 	return ""
+
+## Hace un trabajo pesado en otro hilo y espera el resultado.
+func _off(job: Callable) -> Variant:
+	var box := [null]
+	var id := WorkerThreadPool.add_task(func(): box[0] = job.call())
+	while not WorkerThreadPool.is_task_completed(id):
+		await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(id)
+	return box[0]
+
+static func _ready_jpg(path: String) -> Image:
+	var im := Image.new()
+	if im.load(path) != OK:
+		return null
+	im.generate_mipmaps()
+	return im
+
+## Recorta el reverso a la forma de una carta y deja la imagen, como mucho, en 4K.
+static func _fit_web(im: Image, what: String, path: String) -> Image:
+	if im == null:
+		return null
+	im.decompress()
+	if im.detect_alpha() != Image.ALPHA_NONE:
+		# lo transparente queda sobre un fondo oscuro
+		im.convert(Image.FORMAT_RGBA8)
+		var under := Image.create(im.get_width(), im.get_height(), false, Image.FORMAT_RGBA8)
+		under.fill(Color("2a2521"))
+		under.blend_rect(im, Rect2i(Vector2i.ZERO, im.get_size()), Vector2i.ZERO)
+		im = under
+	im.convert(Image.FORMAT_RGB8)
+	if what in ["back", "card"]:
+		var w := mini(im.get_width(), int(im.get_height() / CardView.RATIO))
+		var hh := mini(im.get_height(), int(w * CardView.RATIO))
+		im = im.get_region(Rect2i((im.get_width() - w) / 2, (im.get_height() - hh) / 2, w, hh))
+	var k: float = ({"mat": 3840.0, "back": 2160.0}.get(what, 1500.0)) / maxf(im.get_width(), im.get_height())
+	if k < 1.0:
+		im.resize(maxi(1, int(im.get_width() * k)), maxi(1, int(im.get_height() * k)), Image.INTERPOLATE_LANCZOS)
+	im.save_jpg(path, 0.95)
+	im.generate_mipmaps()
+	return im
 
 static func decode(b: PackedByteArray) -> Image:
 	if b.size() < 16:
@@ -404,6 +445,11 @@ static func decode(b: PackedByteArray) -> Image:
 	if e != OK or im.is_empty() or im.get_width() > 12000 or im.get_height() > 12000:
 		return null
 	return im
+
+## Imagen propia de una ficha. "card" es la carta entera; "tok", solo la ilustración.
+func own_art(d: Dictionary) -> Texture2D:
+	var u := str(d.get("im", ""))
+	return web_image(u, "card" if d.get("imf", false) else "tok") if u != "" else null
 
 ## Reverso de las cartas de un jugador.
 func back_of(p: String) -> Texture2D:

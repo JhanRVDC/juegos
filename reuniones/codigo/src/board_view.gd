@@ -246,7 +246,7 @@ var homes := {}
 
 ## ¿Son iguales y sin nada que las distinga?
 func _twin(a: Dictionary, b: Dictionary, att := {}) -> bool:
-	return a.s == b.s and a.n == b.n and a.t == b.t and _plain(a, att) and _plain(b, att)
+	return a.s == b.s and a.n == b.n and a.t == b.t and a.get("im", "") == b.get("im", "") and a.get("bp", []) == b.get("bp", []) and a.get("bt", []) == b.get("bt", []) and _plain(a, att) and _plain(b, att)
 
 ## Junta las fichas iguales de una fila aunque hayan entrado en momentos distintos.
 func _together(l: Array, att: Dictionary) -> Array:
@@ -444,6 +444,22 @@ func _paint() -> void:
 	if worst > 0:
 		bits.append("Cmd %d" % worst)
 	frame.draw_string(UI.body, Vector2(10, 120), "  ".join(bits.map(func(t): return Lang.x(t))), HORIZONTAL_ALIGNMENT_CENTER, info_w - 12, 15, UI.TEXT)
+	if not mine():
+		# el maná que tiene flotando y lo que le falta por pagar
+		var pl: Dictionary = s.get("pool", {})
+		var px := info_w + 24
+		for k in ManaView.CELLS:
+			var q := ManaView.count(pl, k)
+			if q > 0:
+				if k == "any":
+					ManaView.any_pip(frame, Vector2(px, 26), 10)
+				else:
+					UI.pip(frame, Vector2(px, 26), 10, k)
+				frame.draw_string(UI.bold, Vector2(px + 14, 32), str(q), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, UI.TEXT)
+				px += 42
+		var miss := ManaView.lacking(s)
+		if miss > 0:
+			frame.draw_string(UI.bold, Vector2(px - 8, 32), Lang.x("Falta pagar %d" % miss), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, CardView.ALERT)
 	if mine() and Watch.missed(Watch.MONARCH).size() > 0:
 		CardView.sign_at(frame, o + Vector2(27, -25), 11)
 	if mine() and s.zones.bf.is_empty():
@@ -519,6 +535,8 @@ func drop_at(p: Vector2, d: Dictionary) -> void:
 		return
 	var by := Game.by_hand()
 	var to := unspot(magnet(p, d.uids).pos)
+	if d.zone in ["hand", "cmd"] and d.uids.size() == 1 and not await table.bill(d.uids[0]):
+		return
 	var row := row_at(p.y)
 	if d.zone != "bf":
 		# al jugarla va a su fila natural, salvo que se suelte aposta en otra
@@ -528,5 +546,6 @@ func drop_at(p: Vector2, d: Dictionary) -> void:
 		elif row == 2 and not f.is_empty():
 			row = Game.default_row(f[2])
 	Game.move(d.uids, "bf", {"row": row, "index": index_at(p.x, row, d.uids)})
+	table.paid()
 	if by:
 		Game.put_at(d.uids, to, "", {}, true)

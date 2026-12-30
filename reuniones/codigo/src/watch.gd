@@ -63,7 +63,7 @@ func restore(s: Dictionary) -> void:
 	updated.emit()
 
 func on() -> bool:
-	return Game.me.mode == "ayudas" and Game.in_game()
+	return Game.me.mode in ["ayudas", "auto"] and Game.in_game()
 
 func missed(u: String) -> Array:
 	return pend.filter(func(p): return p.missed and p.u == u) if on() else []
@@ -383,7 +383,7 @@ func _colors(c: Dictionary) -> Array:
 
 static func power(c: Dictionary) -> int:
 	var p := str(c.x.get("p", "")) if c.has("x") else str(Cards.face(c.s, int(c.get("f", 0))).get("p", ""))
-	return (int(p) if p.is_valid_int() else 0) + (Combat.extra(c) + Aura.bonus(c)).x
+	return Combat.base(c, Vector2i(int(p) if p.is_valid_int() else 0, 0)).x + (Combat.extra(c) + Aura.bonus(c)).x
 
 func _count(noun: String, who := "") -> int:
 	var f := _filter(noun + " you control", noun)

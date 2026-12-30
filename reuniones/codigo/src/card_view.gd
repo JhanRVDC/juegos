@@ -12,6 +12,7 @@ var selected := false
 var stack := 0
 var buried := false   # tapada en un montón
 var table: Node
+var art: Texture2D   # ilustración propia de una ficha, dentro del marco
 var pic := TextureRect.new()
 var over := Control.new()
 var under := Control.new()
@@ -36,7 +37,7 @@ func _init() -> void:
 func _ready() -> void:
 	pic.material = UI.rounded_shader()
 	Cards.image_ready.connect(_img)
-	Cards.web_ready.connect(func(k): if k.begins_with("back"): refresh())
+	Cards.web_ready.connect(func(k): if k.begins_with("back") or data.has("im") and k.ends_with(data.im): refresh())
 	Cards.card_ready.connect(func(id): if id == data.get("s", ""): refresh())
 	mouse_entered.connect(_hover)
 
@@ -55,8 +56,13 @@ func setup(d: Dictionary, p: String, z: String) -> void:
 
 func refresh() -> void:
 	over.z_index = 1 if alert() else 0
+	art = null
+	var own: Texture2D = null if hide_face or data.get("fd", false) else Cards.own_art(data)
 	if hide_face or data.get("fd", false):
 		pic.texture = Cards.back_of(data.get("o", owner_pid))
+	elif own:
+		pic.texture = own if data.get("imf", false) else null
+		art = null if data.get("imf", false) else own
 	elif data.has("x"):
 		pic.texture = null
 	else:
@@ -113,7 +119,9 @@ func lift(on: bool) -> void:
 
 func _paint() -> void:
 	var s := size
-	if pic.texture == null:
+	if art:
+		_framed()
+	elif pic.texture == null:
 		over.draw_style_box(UI.box(Color("d9d2bd"), int(s.x * 0.05)), Rect2(Vector2.ZERO, s))
 		var n: String = Cards.display_name(data.get("s", ""), data.get("n", ""))
 		var fs := maxi(9, int(s.x * 0.12))
@@ -140,13 +148,18 @@ func _paint() -> void:
 		if turned.has("p") and p == "":
 			p = str(turned.p)
 			t = str(turned.t)
+		var based: bool = data.has("bp") or data.has("bt")
+		if based:
+			var nb := Combat.base(data, Vector2i.ZERO)
+			p = str(nb.x)
+			t = str(nb.y)
 		if p != "" or t != "":
 			var ex := Combat.extra(data) + (Aura.bonus(data, owner_pid) if zone == "bf" else Vector2i.ZERO)
 			if p.is_valid_int():
 				p = str(int(p) + ex.x)
 			if t.is_valid_int():
 				t = str(int(t) + ex.y)
-			_badge(p + "/" + t, Vector2(s.x, s.y), Vector2(1, 1), Color("f3efe2") if ex == Vector2i.ZERO else UI.LIGHT, UI.INK, 21 * u)
+			_badge(p + "/" + t, Vector2(s.x, s.y), Vector2(1, 1), Color("f3efe2") if ex == Vector2i.ZERO and not based else UI.LIGHT, UI.INK, 21 * u)
 		var y := s.y * 0.30
 		for k in c:
 			var col := {"+1/+1": Color("57a866"), "-1/-1": Color("8f4f6e"), "lealtad": Color("4a6fa5")}
@@ -193,6 +206,44 @@ static func sign_at(c: Control, q: Vector2, r: float, turned := false) -> void:
 	c.draw_set_transform(q, -PI / 2 if turned else 0.0)
 	c.draw_string(UI.bold, Vector2(-r, fs * 0.34), "!", HORIZONTAL_ALIGNMENT_CENTER, r * 2, fs, UI.INK)
 	c.draw_set_transform(Vector2.ZERO)
+
+## Una ficha con ilustración propia: marco, nombre, tipo y, si lo tiene, su texto.
+func _framed() -> void:
+	var s := size
+	var f: Dictionary = data.x if data.has("x") else Cards.face(data.get("s", ""), int(data.get("f", 0)))
+	var txt := str(f.get("text", f.get("or", "")))
+	var m := s.x * 0.045
+	var bar := s.x * 0.115
+	over.draw_style_box(UI.box(Color("1c1815"), int(s.x * 0.05)), Rect2(Vector2.ZERO, s))
+	var top := Rect2(m, m, s.x - 2 * m, bar)
+	var bottom := s.y * (0.60 if txt != "" else 0.865)
+	var box := Rect2(m, top.end.y + m * 0.4, s.x - 2 * m, bottom - top.end.y - m * 0.8)
+	# la imagen llena el hueco; lo que sobra se recorta por el centro, algo más por abajo
+	var ts := art.get_size()
+	var k := minf(ts.x / box.size.x, ts.y / box.size.y)
+	var cut := box.size * k
+	over.draw_texture_rect_region(art, box, Rect2((ts - cut) * Vector2(0.5, 0.3), cut))
+	var n: String = Cards.display_name(data.get("s", ""), data.get("n", ""))
+	var paper := Color("d9d2bd")
+	for r in [[top, n, 0.092], [Rect2(m, bottom, s.x - 2 * m, bar * 0.9), str(f.get("type", "")).trim_prefix("Token "), 0.072]]:
+		over.draw_style_box(UI.box(paper, int(s.x * 0.02)), r[0])
+		var fs := maxi(8, int(s.x * r[2]))
+		var room: float = r[0].size.x - s.x * 0.05
+		var w := UI.bold.get_string_size(r[1], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		if w > room:
+			fs = maxi(7, int(fs * room / w))
+		over.draw_string(UI.bold, Vector2(m + s.x * 0.025, r[0].position.y + r[0].size.y * 0.5 + fs * 0.34), r[1], HORIZONTAL_ALIGNMENT_LEFT, room, fs, UI.INK)
+	if txt != "":
+		var y := bottom + bar * 0.9 + m * 0.4
+		var tb := Rect2(m, y, s.x - 2 * m, s.y - y - m)
+		over.draw_style_box(UI.box(paper.lightened(0.25), int(s.x * 0.02)), tb)
+		if s.x > 130:
+			var fs := int(s.x * 0.066)
+			while fs > 8 and UI.body.get_multiline_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, tb.size.x - s.x * 0.05, fs).y > tb.size.y - fs * 0.6:
+				fs -= 1
+			over.draw_multiline_string(UI.body, tb.position + Vector2(s.x * 0.025, fs * 1.15), txt, HORIZONTAL_ALIGNMENT_LEFT, tb.size.x - s.x * 0.05, fs, 9, UI.INK)
+	if zone != "bf" and str(f.get("p", "")) != "":
+		_badge("%s/%s" % [f.p, f.get("t", "")], s, Vector2(1, 1), Color("f3efe2"), UI.INK, s.x * 0.12)
 
 func _badge(t: String, at: Vector2, anchor: Vector2, bg: Color, fg: Color, fs: float) -> void:
 	t = Lang.x(t)

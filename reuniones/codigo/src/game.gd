@@ -215,8 +215,25 @@ func solo(rivals: Array, bracket: int) -> void:
 		Net.add_peer(b)
 	_commit()
 
+## Un bot más en una sala con amigos. Lo mueve el ordenador de quien lo añade.
+func add_bot(r: Dictionary, bracket: int) -> void:
+	var b: Node = load("res://src/bot.gd").new()
+	b.setup(r, bracket)
+	Net.add_peer(b)
+	b.table = table.duplicate(true)
+	b._commit()
+
+func drop_bot(p: String) -> void:
+	if Net.peers.has(p):
+		Net.from_peer(p, {"k": "bye"})
+		Net.peers[p].queue_free()
+		Net.peers.erase(p)
+	others.erase(p)
+	last_seen.erase(p)
+	table_changed.emit()
+
 func is_bot(p: String) -> bool:
-	return Net.peers.has(p)
+	return Net.peers.has(p) or others.get(p, {}).get("ai", false)
 
 ## Le pide algo a otro jugador (a la IA, que obedece sola).
 func tell(to: String, d: Dictionary, kind := "do") -> void:
@@ -230,6 +247,15 @@ func obey(e: Dictionary) -> void:
 			var l: Array = mine.call(e.u)
 			if l.size() > 0:
 				move(l, e.act)
+		"counter":
+			# algo mío de la pila queda contrarrestado
+			for s in me.get("stack", []).filter(func(k): return k.id == str(e.get("id", ""))):
+				countered[s.id] = true
+				unstack(s.id)
+				var l: Array = mine.call([s.u])
+				if s.kind == "" and l.size() > 0:
+					move(l, "gy", {"quiet": true})
+				say("ve contrarrestada %s." % tag(s))
 		"tap":
 			var l: Array = mine.call(e.u)
 			if l.size() > 0:
@@ -277,12 +303,20 @@ func join_room(code: String) -> void:
 		log_lines = j.get("log", [])
 		_last_turn = _turn_key()
 	Net.join(code, pid)
+	if j is Dictionary:
+		for q in j.get("bots", []):
+			var b: Node = load("res://src/bot.gd").new()
+			b.unpack(q, table)
+			Net.add_peer(b)
+			b._commit()
 	W.reset()
 	_commit()
 
 func leave_room() -> void:
 	if _room() != "":
 		_flush()
+		for k in Net.peers.keys():
+			Net.from_peer(k, {"k": "bye"})
 		_tx({"k": "bye"})
 		Net.leave()
 	_blank()
@@ -307,7 +341,7 @@ func _write_save() -> void:
 		names.append(others[p].name)
 	var f := FileAccess.open(Cards.base + "salas/%s.json" % _room(), FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"me": me, "table": table, "sid": sid, "ev_n": ev_n, "ev_log": ev_log, "rx": rx, "uid_n": uid_n, "names": names, "log": log_lines.slice(-60)}))
+		f.store_string(JSON.stringify({"me": me, "table": table, "sid": sid, "ev_n": ev_n, "ev_log": ev_log, "rx": rx, "uid_n": uid_n, "names": names, "log": log_lines.slice(-60), "bots": Net.peers.values().map(func(b): return b.pack())}))
 
 func _process(_d: float) -> void:
 	if _room() == "":
@@ -315,6 +349,11 @@ func _process(_d: float) -> void:
 	var t := now()
 	if _send and t >= _send_at and _up() > 0:
 		_flush()
+	if table.on:
+		_stack_tick()
+	if self == Game and t - _pt > 0.5:
+		_pt = t
+		Purse.tick()
 	if t - _hb > 2.5 and _up() > 0:
 		_hb = t
 		_tx({"k": "hb", "q": seq, "ver": [Boot.CODE, Boot.VERSION], "tv": [table.v, table.by], "en": ev_n, "sid": sid})
@@ -397,7 +436,79 @@ func sig(e: Dictionary) -> void:
 			c.s = ""
 			c.n = ""
 	event({"t": "sig", "s": pub})
+	if e.e == "cast":
+		for c in pub.get("cards", []):
+			stack_push(c)
 	W.happened(pid, e)
+
+# ---------------------------------------------------------------- la pila
+
+var stack_at := 0.0     # desde cuándo está igual
+var _stack_was := ""
+var _hold_at := 0.0
+var countered := {}     # lo que se ha contrarrestado
+
+## Lo que hay sin resolver en toda la mesa, lo último al final.
+func stack_all() -> Array:
+	var o: Array = []
+	for p in players():
+		if p == pid or online(p):
+			for e in state(p).get("stack", []):
+				o.append(e.merged({"p": p}))
+	o.sort_custom(func(a, b): return int(a.q) < int(b.q) if int(a.q) != int(b.q) else a.p < b.p)
+	return o
+
+func stack_push(c: Dictionary, kind := "") -> String:
+	if not table.on:
+		return ""
+	var l := stack_all()
+	var e := {"id": _uid(), "u": c.get("u", ""), "s": c.get("s", ""), "n": c.get("n", ""), "kind": kind, "q": (int(l[-1].q) if l.size() > 0 else 0) + 1}
+	for k in ["x", "f", "fd", "im", "imf"]:
+		if c.has(k):
+			e[k] = c[k]
+	me["stack"] = me.get("stack", []) + [e]
+	me["hold"] = false
+	_commit()
+	return e.id
+
+func unstack(id: String) -> void:
+	me["stack"] = me.get("stack", []).filter(func(e): return e.id != id)
+	_commit()
+
+func set_hold(on: bool) -> void:
+	me["hold"] = on
+	_hold_at = now()
+	_commit()
+
+func holding() -> Array:
+	return players().filter(func(p): return state(p).get("hold", false) and (p == pid or online(p)))
+
+## Tiempo para reaccionar. Contra la IA solo es para verlo.
+func stack_wait() -> float:
+	return 2.2 if Net.local else 6.0
+
+## Espera a que se resuelva. Falso si la han contrarrestado.
+func resolved(id: String) -> bool:
+	while me.get("stack", []).any(func(e): return e.id == id):
+		await get_tree().process_frame
+	return not countered.has(id)
+
+func _stack_tick() -> void:
+	var l := stack_all()
+	if l.is_empty():
+		if me.get("hold", false):
+			set_hold(false)
+		_stack_was = ""
+		return
+	var sg := ",".join(l.map(func(e): return e.id))
+	if me.get("hold", false) and now() - _hold_at > 60:
+		set_hold(false)
+	if sg != _stack_was or holding().size() > 0:
+		_stack_was = sg
+		stack_at = now()
+		return
+	if l[-1].p == pid and now() - stack_at > stack_wait():
+		unstack(l[-1].id)
 
 ## Acción propia que solo sirve para saber que un trigger ya está hecho.
 func act(k: String, n := 1) -> void:
@@ -429,6 +540,8 @@ func _on_msg(from: String, m: Dictionary) -> void:
 		rx[from] = {"sid": m.sid, "n": base}
 	match m.k:
 		"cq":
+			if self != Game:
+				return
 			var l: Array = []
 			for i in m.ids.slice(0, 40):
 				if Cards.db.has(i):
@@ -534,15 +647,18 @@ func _table_moved() -> void:
 	var k := _turn_key()
 	if table.on and k != _last_turn:
 		_last_turn = k
-		if me.zones.bf.any(func(c): return c.has("tp") or c.has("tk")):
+		if me.zones.bf.any(func(c): return c.has("tp") or c.has("tk") or c.has("bt")):
 			for c in me.zones.bf:
 				c.erase("tp")
+				c.erase("bt")
 				c.erase("tk")
 			_commit()
 		if table.active == pid and me.gid == table.gid and int(table.turn) > 0:
 			undo_stack.clear()
 			my_turn.emit()
 	W.table_moved()
+	if self == Game:
+		Purse.moved()
 	table_changed.emit()
 
 func _admit(p: String) -> void:
@@ -552,7 +668,7 @@ func _admit(p: String) -> void:
 func _event(from: String, e: Dictionary) -> void:
 	match e.t:
 		"log", "chat":
-			_add_line({"p": from, "x": e.x, "chat": e.t == "chat"})
+			_add_line({"p": from, "x": e.x, "chat": e.t == "chat", "w": e.get("w", false)})
 		"sig":
 			var q: Dictionary = e.s
 			for c in q.get("cards", []):
@@ -610,6 +726,11 @@ func say(text: String, chat := false) -> void:
 
 # ---------------------------------------------------------------- preparación
 
+## Aviso a toda la mesa de algo que no cuadra con las reglas.
+func warn(text: String) -> void:
+	event({"t": "log", "x": text, "w": true})
+	_add_line({"p": pid, "x": text, "chat": false, "w": true})
+
 func _uid() -> String:
 	return Crypto.new().generate_random_bytes(6).hex_encode()
 
@@ -664,6 +785,8 @@ func _deal() -> void:
 		"zones": {"lib": [], "hand": [], "bf": [], "gy": [], "ex": [], "cmd": []}}, true)
 	me.merge(keep, true)
 	me["cmds"] = []
+	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold"]:
+		me.erase(k)
 	for c in deck.cards:
 		for i in int(c.q):
 			var k := {"u": _uid(), "s": c.id, "n": c.n, "o": pid, "t": false}
@@ -704,8 +827,14 @@ func undo() -> void:
 	var u: Dictionary = both[0]
 	for k in ["mode", "mat", "back"]:
 		u[k] = me.get(k, "")
+	var live: Array = me.get("stack", []).map(func(e): return e.id)
+	u["stack"] = u.get("stack", []).filter(func(e): return live.has(e.id))
 	me = u
 	W.restore(both[1])
+	if self == Game:
+		# en automático, lo que se deshace no se vuelve a hacer solo
+		for p in W.pend:
+			p["skip"] = true
 	_commit()
 	say("deshace su última acción.")
 
@@ -733,7 +862,7 @@ func tag(c: Dictionary) -> String:
 
 func _clean(c: Dictionary) -> Dictionary:
 	var k := {"u": c.u, "s": c.s, "n": c.n, "o": c.o, "t": false}
-	for f in ["cm", "k", "x"]:
+	for f in ["cm", "k", "x", "im", "imf"]:
 		if c.has(f):
 			k[f] = c[f]
 	return k
@@ -838,6 +967,13 @@ func set_fx(uid: String, fx: Dictionary) -> void:
 	act("change")
 
 ## Cambio de fuerza y resistencia que no se va al acabar el turno.
+## Cambia la fuerza y resistencia base. "bt" dura el turno; "bp", mientras siga en la mesa.
+func set_base(uids: Array, p: int, t: int, turn: bool) -> void:
+	edit(uids, func(c):
+		c.erase("bt")
+		c["bt" if turn else "bp"] = [p, t], "pone la base en %d/%d a " % [p, t] + "%s" + (" hasta final de turno." if turn else "."))
+	act("pump", uids.size())
+
 func pump_fixed(uids: Array, p: int, t: int) -> void:
 	var fn := func(c):
 		var v: Array = c.get("pp", [0, 0])
@@ -867,6 +1003,7 @@ func move(uids: Array, zone: String, o := {}) -> void:
 	var milled := false
 	var acts := {}
 	var from_zone := ""
+	var paid: Array = []   # lo que se lanza o se juega, para el maná
 	for uid in uids:
 		var f := find(uid)
 		if f.is_empty():
@@ -895,6 +1032,8 @@ func move(uids: Array, zone: String, o := {}) -> void:
 				if q.get("a", "") == c.u:
 					q.erase("a")
 			ev["dies" if zone == "gy" else "leave"].append(_pub(c))
+			if self == Game and zone == "gy" and not c.t and Purse.source(c).get("gone", false) and Watch._types(c).contains("Treasure"):
+				Purse.earn([Purse.ANY])
 			if zone == "gy" and (o.get("sac", false) or c.get("k", false) and not is_creature(c)):
 				ev.sac.append(_pub(c))
 			if c.get("k", false):
@@ -914,6 +1053,8 @@ func move(uids: Array, zone: String, o := {}) -> void:
 			if src != "bf":
 				if (src in ["hand", "cmd"] or o.get("cast", false)) and not o.get("tapped", false) and not o.get("put", false):
 					ev["land" if default_row(k) == 2 else "cast"].append(_pub(k))
+					if src in ["hand", "cmd"] and not k.get("fd", false):
+						paid.append([k, src])
 				else:
 					acts["remove"] = 1
 				ev.enter.append(_pub(k))
@@ -929,6 +1070,8 @@ func move(uids: Array, zone: String, o := {}) -> void:
 				idx += 1
 			else:
 				me.zones[zone].append(k)
+		if o.get("spell", false) and src in ["hand", "cmd"]:
+			paid.append([k, src])
 		if src == "gy" and zone != "gy":
 			ev.fromgy.append(_pub(k))
 		if zone == "gy" and src != "bf" and src != "gy" and not o.get("spell", false):
@@ -963,6 +1106,12 @@ func move(uids: Array, zone: String, o := {}) -> void:
 			say("exilia %s de %s." % [txt, ZONES[from_zone]])
 		else:
 			say("mueve %s de %s a %s." % [txt, ZONES[from_zone], dest])
+	if self == Game:
+		for q in paid:
+			if default_row(q[0]) == 2 and not o.get("spell", false):
+				Purse.land(q[0])
+			else:
+				Purse.cast(q[0], q[1])
 	_commit()
 	for k in ["cast", "land"]:
 		if ev[k].size() > 0:
@@ -1209,18 +1358,30 @@ func tap(uids: Array) -> void:
 	if f.is_empty() or f[0] != "bf":
 		return
 	var v: bool = not f[2].t
-	edit(uids, func(c): c.t = v)
+	var spent: Array = []
+	edit(uids, func(c):
+		if self == Game and c.t != v:
+			if v:
+				Purse.tapped(c)
+			elif Purse.untapped(c):
+				spent.append(tag(c))
+		c.t = v)
+	if spent.size() > 0 and table.on and not Purse.can_untap():
+		warn("endereza %s después de gastar su maná." % ", ".join(spent))
 	act("tap", uids.size())
 	if v:
 		W.happened(pid, {"e": "tapped", "cards": uids.filter(func(u): return not find(u).is_empty()).map(func(u): return _pub(find(u)[2]))})
 
 func untap_all() -> void:
 	mark()
+	var any: bool = me.zones.bf.any(func(c): return c.t and not c.get("nu", false))
 	for c in me.zones.bf:
 		if not c.get("nu", false):
 			c.t = false
 	_commit()
 	say("endereza todo.")
+	if self == Game:
+		Purse.fresh(any)
 	act("tap")
 
 func counter(uids: Array, kind: String, d: int) -> void:
@@ -1251,6 +1412,7 @@ func set_life(v: int) -> void:
 	if d != 0:
 		sig({"e": "life", "n": d})
 
+var _pt := 0.0
 var _ld := 0
 var _lt := 0
 func _life_log(d: int) -> void:
@@ -1284,7 +1446,7 @@ func concede(v := true) -> void:
 	if v and table.active == pid:
 		pass_turn()
 
-func add_token(id: String, n: String, count := 1, custom := {}) -> void:
+func add_token(id: String, n: String, count := 1, custom := {}, art := []) -> void:
 	var gid: String = me.gid
 	var left := 4.0
 	while id != "" and Cards.get_card(id).is_empty() and left > 0:
@@ -1298,6 +1460,7 @@ func add_token(id: String, n: String, count := 1, custom := {}) -> void:
 		c = {"u": _uid(), "s": id, "n": n, "o": pid, "t": false, "k": true}
 		if not custom.is_empty():
 			c["x"] = custom
+		dress(c, art if art.size() == 2 else profile.get("fimg", {}).get(n.to_lower(), []))
 		c["r"] = default_row(c)
 		me.zones.bf.append(c)
 	_commit()
@@ -1305,6 +1468,26 @@ func add_token(id: String, n: String, count := 1, custom := {}) -> void:
 	act("token", count)
 	sig({"e": "create", "cards": me.zones.bf.slice(-count).map(_pub)})
 	sig({"e": "enter", "cards": me.zones.bf.slice(-count).map(_pub)})
+
+## Imagen propia de una ficha: [enlace, si la imagen es la carta entera]. Vacío la quita.
+func dress(c: Dictionary, art: Array) -> void:
+	c.erase("im")
+	c.erase("imf")
+	if art.size() == 2 and str(art[0]) != "":
+		c["im"] = str(art[0])
+		if art[1]:
+			c["imf"] = true
+
+## Cambia la imagen de todas tus fichas iguales a esta; "always" la deja para las próximas.
+func dress_all(like: Dictionary, art: Array, always: bool) -> void:
+	var all: Dictionary = profile.get("fimg", {})
+	if always and art.size() == 2:
+		all[str(like.n).to_lower()] = art
+	else:
+		all.erase(str(like.n).to_lower())
+	profile["fimg"] = all
+	save_profile()
+	edit(me.zones.bf.filter(func(c): return c.get("k", false) and c.s == like.s and c.n == like.n).map(func(c): return c.u), func(c): dress(c, art))
 
 func copy_card(src: Dictionary, count := 1) -> void:
 	mark()
@@ -1390,8 +1573,10 @@ func reveal(cards: Array, title: String, to := "") -> void:
 	say("enseña %s%s." % [title, " a " + pname(to) if to != "" else ""])
 	act("look")
 
-func toggle_mode() -> void:
-	me.mode = "manual" if me.mode == "ayudas" else "ayudas"
+func set_mode(k: String) -> void:
+	me.mode = k
+	profile["mode"] = k
+	save_profile()
 	W.reset()
 	_commit()
 

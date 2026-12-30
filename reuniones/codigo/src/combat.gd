@@ -48,9 +48,17 @@ static func pt(c: Dictionary, _board := []) -> Vector2i:
 		var b := Aura.becomes(c)
 		if b.has("p") and str(f.get("p", "")) == "":
 			v = Vector2i(b.p, b.t)
+	v = base(c, v)
 	v += extra(c)
 	if c.has("u"):
 		v += Aura.bonus(c)
+	return v
+
+## La fuerza y resistencia base, si se le ha cambiado a mano.
+static func base(c: Dictionary, v: Vector2i) -> Vector2i:
+	for k in ["bt", "bp"]:
+		if c.has(k):
+			return Vector2i(int(c[k][0]), int(c[k][1]))
 	return v
 
 static func worth(c: Dictionary) -> float:

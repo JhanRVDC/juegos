@@ -9,6 +9,124 @@ const N := "(an?|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|x|that ma
 var t: Control
 var src := {}
 
+# ---------------------------------------------------------------- habilidades y conjuros
+
+const KEYLINE := "^(flashback|overload|kicker|multikicker|buyback|cycling|entwine|escalate|evoke|madness|suspend|foretell|spree|jump-start|storm|convoke|delve|cascade|replicate|retrace|splice|epic|rebound|split second|affinity|improvise|this spell costs|this spell can't|cast this spell only|if this spell)"
+
+static func _lines(c: Dictionary) -> Array:
+	if c.get("fd", false) or c.get("s", "") == "" and not c.has("x"):
+		return []
+	var n := str(c.get("n", "")).split(" // ")
+	var nm := n[mini(int(c.get("f", 0)), n.size() - 1)].to_lower()
+	var t := Combat.rx("\\([^)]*\\)").sub(Combat.text(c), "", true).replace(nm, "~")
+	if nm.contains(","):
+		t = t.replace(nm.split(",")[0], "~")
+	t = Combat.rx("\\bthis (card|creature|artifact|enchantment|land|planeswalker|permanent|aura|equipment|vehicle|token|saga|spacecraft|spell)\\b").sub(t, "~", true)
+	return Array(t.split("\n")).map(func(l): return l.strip_edges()).filter(func(l): return l != "")
+
+## El texto tal como está impreso.
+static func shown(c: Dictionary) -> String:
+	return str((c.x if c.has("x") else Cards.face(c.get("s", ""), int(c.get("f", 0)))).get("text", ""))
+
+## [{cost, eff, text, zone}] de lo que se puede activar. El maná de girar ya sale al girarla.
+static func abilities(c: Dictionary) -> Array:
+	var o: Array = []
+	var low := _lines(c)
+	var print_ := Array(shown(c).split("\n")).map(func(l): return Combat.rx("\\([^)]*\\)").sub(l, "", true).strip_edges()).filter(func(l): return l != "")
+	for i in low.size():
+		var l: String = low[i]
+		var say: String = print_[i] if print_.size() == low.size() else l
+		var m := Combat.rx("^equip(?: [a-z ]+)?(?:—| )(\\{.*\\}|[^{]*)\\.?$").search(l)
+		if m:
+			o.append({"cost": m.get_string(1), "eff": "equip", "text": say, "zone": "bf"})
+			continue
+		m = Combat.rx("^(?:[^:.]{1,30} — )?([^:\"]*): (.+)$").search(l)
+		if m == null:
+			continue
+		var cost := m.get_string(1).strip_edges()
+		var eff := m.get_string(2)
+		if not Combat.rx("^[+−-]?(\\d+|x)$|\\{[^}]+\\}|sacrifice|discard|pay |remove |exile |tap |return |put ").search(cost):
+			continue
+		if eff.begins_with("add ") and cost.contains("{t}"):
+			continue
+		for k in range(i + 1, low.size()):
+			if not low[k].begins_with("•"):
+				break
+			eff += " " + low[k]
+		var zone := "bf"
+		if cost.contains("discard ~"):
+			zone = "hand"
+		elif (cost + eff).contains("~ from your graveyard"):
+			zone = "gy"
+		o.append({"cost": cost, "eff": eff, "text": say, "zone": zone})
+	return o
+
+## Todo lo que hace un conjuro o instantáneo, seguido. Vacío si no lo es.
+static func spell(c: Dictionary) -> String:
+	var ty := str(Cards.db.get(c.get("s", ""), {}).get("type", "")).split(" // ")
+	var k := ty[mini(int(c.get("f", 0)), ty.size() - 1)]
+	if not (k.contains("Instant") or k.contains("Sorcery")):
+		return ""
+	var l := _lines(c).filter(func(x): return Combat.rx(KEYLINE).search(x) == null)
+	return " ".join(l.map(func(x): return x if x.ends_with(".") or x.begins_with("•") or x.contains("—") else x + "."))
+
+## Paga lo que cuesta activarla. Falso si no se puede.
+func pay(c: Dictionary, a: Dictionary) -> bool:
+	src = c
+	var f := Game.find(c.u)
+	if f.is_empty():
+		return false
+	var cost: String = a.cost
+	var l := Combat.rx("^([+−-]?)(\\d+|x)$").search(cost)
+	if l:
+		var n := await number("¿Cuánto vale X?") if l.get_string(2) == "x" else int(l.get_string(2))
+		if l.get_string(1) != "+":
+			n = -n
+		if n < 0 and int(f[2].get("c", {}).get("lealtad", 0)) < -n:
+			t.show_toast("No le queda lealtad para eso")
+			return false
+		Game.say("activa %s (%s)." % [Game.tag(c), cost])
+		if n != 0:
+			Game.counter([c.u], "lealtad", n)
+		return true
+	if cost.contains("{t}") and f[2].t:
+		t.show_toast("Ya está girada")
+		return false
+	Game.say("activa %s." % Game.tag(c))
+	var mana := ""
+	for m in Combat.rx("\\{([^}tqe]+)\\}").search_all(cost):
+		mana += m.get_string(0)
+	if mana != "":
+		Game.mark()
+		Purse.owe(mana, 0, c, Purse._mine().contains("less to activate") == false and not cost.contains("costs"))
+		Game._commit()
+	if cost.contains("{t}"):
+		Game.edit([c.u], func(k): k.t = true)
+		Game.act("tap")
+	for p in Combat.rx("\\{[^}]+\\}").sub(cost, "", true).split(","):
+		p = p.strip_edges()
+		if p == "" or p == ".":
+			continue
+		var m := Combat.rx("^pay (\\d+) life").search(p)
+		if m:
+			Game.set_life(int(Game.me.life) - int(m.get_string(1)))
+			continue
+		m = Combat.rx("^remove (an?|one|two|three|four|five|six|\\d+|x) ([^ ]+) counters? from ~").search(p)
+		if m:
+			var kind: String = KINDS.get(m.get_string(2), m.get_string(2))
+			var n: int = await number("¿Cuánto vale X?") if m.get_string(1) == "x" else int(Watch.NUM.get(m.get_string(1), int(m.get_string(1))))
+			Game.counter([c.u], kind, -n)
+			continue
+		if p.begins_with("sacrifice ~"):
+			Game.move([c.u], "gy", {"sac": true})
+		elif p.begins_with("discard ~"):
+			Game.move([c.u], "gy")
+		elif p.begins_with("exile ~"):
+			Game.move([c.u], "ex")
+		elif not await run(c, p):
+			t.show_toast("Falta esto, hazlo tú: %s" % p)
+	return true
+
 func _init(table: Control) -> void:
 	t = table
 
@@ -55,6 +173,7 @@ static func plan(eff: String) -> Dictionary:
 		["top", "exile the top (?:(card)|" + N + " cards) of your library"],
 		["monarch", "becomes? the monarch"], ["energy", "(?:you )?gets? ((?:\\{e\\})+)"],
 		["flip", "transform ~|convert ~"],
+		["stop", "counter target ([a-z ,]*?)(?:spell|ability)(?: or [a-z ]*?ability)?"],
 	]:
 		for m in Combat.rx(r[1]).search_all(eff):
 			all.append({"k": r[0], "a": m.get_start(), "b": m.get_end(), "m": m.strings})
@@ -73,7 +192,7 @@ static func plan(eff: String) -> Dictionary:
 		if cut.strip_edges().length() > 6 and not out.any(func(s): return s.a < to and s.b > from) and not Combat.rx("only once each turn|^ ?then shuffle|shuffle").search(cut):
 			rest.append(cut.strip_edges())
 		from = to + 1
-	return {"steps": out, "rest": rest}
+	return {"steps": out, "rest": rest, "eff": eff}
 
 # ---------------------------------------------------------------- preguntar
 
@@ -232,31 +351,75 @@ func _mine(w: String, title: String) -> Array:
 ## eff: texto del efecto. Devuelve falso si no se ha entendido nada.
 func run(card: Dictionary, eff: String) -> bool:
 	src = card
+	if eff == "equip":
+		var to := await cards("¿A quién se lo equipas?", _table("creature you control"))
+		if to.size() > 0:
+			Game.attach([card.u], to[0][1].u)
+		return true
+	if eff.begins_with("add "):
+		var got := Purse.made(eff)
+		if got.size() > 0:
+			Game.mark()
+			Purse.earn(got)
+			Game._commit()
+			return true
 	# "elige una": se pregunta antes de nada
 	if eff.contains("•"):
 		var opts: Array = Array(eff.split("•")).slice(1).map(func(x): return x.strip_edges())
-		var v := UI.dialog(t, "Elige una", 620, false)
-		var st := {"done": false, "v": ""}
-		for o in opts:
-			var b := UI.button(o, func():
-				st.v = o
-				st.done = true
-				UI.close(v))
-			b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-			v.add_child(b)
-		eff = await _wait(v, st)
-		if eff == "":
-			return true
+		var head := eff.get_slice("•", 0)
+		var most := opts.size() if Combat.rx("one or both|one or more|any number|up to").search(head) else (3 if head.contains("choose three") else (2 if head.contains("choose two") else 1))
+		var good := true
+		for i in most:
+			var o := await _pick_one("Elige una" if most == 1 else "Elige una (%d de %d)" % [i + 1, most], opts, i > 0)
+			if o == "":
+				break
+			good = await run(card, o) and good
+			opts.erase(o)
+		return good
 	var p := plan(eff)
 	if p.steps.is_empty():
 		return false
-	for s in p.steps:
+	# "esto o lo otro": se pregunta cuál
+	var clean: String = p.eff
+	var skip := -1
+	for i in p.steps.size():
+		var s: Dictionary = p.steps[i]
+		if i <= skip:
+			continue
+		var alt: Array = [s]
+		while i + alt.size() < p.steps.size():
+			var nx: Dictionary = p.steps[i + alt.size()]
+			if not clean.substr(alt[-1].b, nx.a - alt[-1].b).strip_edges() in ["or", ", or", "or you"]:
+				break
+			alt.append(nx)
+		if alt.size() > 1:
+			skip = i + alt.size() - 1
+			var words: Array = alt.map(func(x): return clean.substr(x.a, x.b - x.a).strip_edges())
+			var w := await _pick_one("Elige una", words, false)
+			s = alt[maxi(0, words.find(w))]
 		await _do(s.k, s.m)
 		await get_tree().create_timer(0.12).timeout
 	if p.rest.size() > 0:
 		t.show_toast("Falta esto, hazlo tú: %s" % ". ".join(p.rest))
 	return true
+
+## Botones con textos de la carta. "" si no quiere más.
+func _pick_one(title: String, opts: Array, stop: bool, end := "Ya está") -> String:
+	var v := UI.dialog(t, title, 620, false)
+	var st := {"done": false, "v": ""}
+	for o in opts:
+		var b := UI.button(o, func():
+			st.v = o
+			st.done = true
+			UI.close(v))
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		v.add_child(b)
+	if stop:
+		v.add_child(UI.button(end, func():
+			st.done = true
+			UI.close(v), true))
+	return await _wait(v, st)
 
 func _do(k: String, m: PackedStringArray) -> void:
 	match k:
@@ -475,6 +638,18 @@ func _do(k: String, m: PackedStringArray) -> void:
 		"energy":
 			for i in m[1].count("{e}"):
 				Game.stat("energy", 1)
+		"stop":
+			var l: Array = Game.stack_all().filter(func(e): return e.u != src.get("u", "")).map(func(e): return [e.p, e])
+			l.reverse()
+			Game.set_hold(true)
+			var got := await cards("¿Qué contrarrestas?", l)
+			Game.set_hold(false)
+			if got.size() > 0:
+				Game.say("contrarresta %s." % Game.tag(got[0][1]))
+				if got[0][0] == Game.pid:
+					Game.obey({"act": "counter", "id": got[0][1].id})
+				else:
+					_send(got[0][0], {"act": "counter", "id": got[0][1].id, "n": 1})
 		"flip":
 			if _me().size() > 0:
 				t._transform(_me())

@@ -33,9 +33,26 @@ func setup(r: Dictionary, bracket: int) -> void:
 	_blank()
 	set_deck(r.deck)
 	me.mode = "manual"
+	me["ai"] = true
 	me.ready = true
 	asked.connect(_order)
 	game_started.connect(_opening)
+
+## Para seguir la partida si se cierra el programa de quien lo puso.
+func pack() -> Dictionary:
+	return {"pid": pid, "me": me, "sid": sid, "ev_n": ev_n, "ev_log": ev_log, "rx": rx, "uid_n": uid_n, "level": level, "deck": deck}
+
+func unpack(q: Dictionary, t: Dictionary) -> void:
+	setup({"name": q.me.name, "deck": q.deck}, int(q.level))
+	pid = q.pid
+	me = q.me
+	sid = q.sid
+	ev_n = int(q.ev_n)
+	ev_log = q.ev_log
+	rx = q.rx
+	uid_n = int(q.uid_n)
+	table = t.duplicate(true)
+	_last_turn = _turn_key()
 
 func _ready() -> void:
 	pass
@@ -51,7 +68,7 @@ func _notification(_w: int) -> void:
 func pause(t: float) -> void:
 	var end := now() + t * Net.pace
 	await get_tree().process_frame
-	while now() < end or Net.paused:
+	while now() < end or Net.paused or not Net.local and Game.stack_all().any(func(e): return e.p != pid):
 		await get_tree().process_frame
 
 func foes() -> Array:
@@ -178,7 +195,7 @@ func pay(use: Array) -> void:
 
 func _process(d: float) -> void:
 	super(d)
-	if not Net.local or not in_game() or Net.paused:
+	if not in_game() or Net.paused:
 		return
 	if not me.dead and (int(me.life) <= 0 or int(me.poison) >= 10 or me.cd.values().any(func(v): return int(v) >= 21)):
 		concede()
@@ -340,7 +357,8 @@ func _cast(c: Dictionary) -> void:
 		move([c.u], "ex" if t.contains("exile " + str(c.n).to_lower()) else "gy", {"quiet": true, "spell": true})
 		say("lanza %s." % tag(c))
 		sig({"e": "cast", "cards": [_pub(c)]})
-		await pause(0.9)
+		if not await _settled(c.u):
+			return
 		await _run(effects(t), c)
 	elif ty.contains("Aura"):
 		var h := _aura_host(c)
@@ -349,7 +367,8 @@ func _cast(c: Dictionary) -> void:
 	else:
 		move([c.u], "bf", {"cast": true})
 		came[c.u] = _tn()
-		await pause(0.7)
+		if not await _settled(c.u):
+			return
 		var m := Combat.rx("when(?:ever)? [^.\\n]*? enters(?: the battlefield)?(?: or [^,\\n]*)?, ([^\\n]*)").search(t)
 		var nm := str(c.n).split(" // ")[0].to_lower()
 		if m and (Combat.rx("^when(ever)? this ").search(m.get_string(0)) or m.get_string(0).contains(nm) or m.get_string(0).contains(nm.split(",")[0])):
@@ -357,6 +376,14 @@ func _cast(c: Dictionary) -> void:
 		if ty.contains("Creature"):
 			await _entered(c.u)
 	await _triggers("whenever you cast a%s spell, " % (" creature" if ty.contains("Creature") else "n instant or sorcery" if ty.contains("Instant") or ty.contains("Sorcery") else ""))
+
+## Deja tiempo a que respondan. Falso si la han contrarrestado.
+func _settled(u: String) -> bool:
+	await pause(0.3)
+	for e in me.get("stack", []):
+		if e.u == u:
+			return await resolved(e.id)
+	return true
 
 func _entered(_u: String) -> void:
 	for q in ["a creature you control", "another creature you control", "one or more creatures you control", "a creature", "another creature"]:
