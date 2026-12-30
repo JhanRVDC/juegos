@@ -48,6 +48,9 @@ static func pt(c: Dictionary, _board := []) -> Vector2i:
 		var b := Aura.becomes(c)
 		if b.has("p") and str(f.get("p", "")) == "":
 			v = Vector2i(b.p, b.t)
+	if str(f.get("p", "")).contains("*") or str(f.get("t", "")).contains("*"):
+		var st := More.star(c)
+		v = Vector2i(int(st.get("p", v.x)), int(st.get("t", v.y)))
 	v = base(c, v)
 	v += extra(c)
 	if c.has("u"):
@@ -72,6 +75,17 @@ static func worth(c: Dictionary) -> float:
 	return v + int(c.get("c", {}).get("+1/+1", 0)) * 0.7
 
 static func can_block(b: Dictionary, a: Dictionary) -> bool:
+	var key: String = Game._turn_key()
+	if a.get("ub", "") == key or b.get("nb", "") == key:
+		return false
+	for p in Game.players():
+		for q in Game.state(p).get("zones", {}).get("bf", []):
+			if q.get("a", "") == a.get("u", "?") and rx("(?:equipped|enchanted) creature (?:[^.\\n]* and )?can't be blocked").search(text(q)):
+				return false
+			if q.get("a", "") == b.get("u", "?") and rx("(?:equipped|enchanted) creature can't (?:attack or )?block").search(text(q)):
+				return false
+	if (a.has("rb") or text(a).contains("can't be blocked by creatures with greater power") or has(a, "skulk")) and Watch.power(b) > Watch.power(a):
+		return false
 	if b.get("t", false) or has(b, "decayed") or text(b).contains("can't block"):
 		return false
 	var t := text(a)

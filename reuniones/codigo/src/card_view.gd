@@ -149,6 +149,10 @@ func _paint() -> void:
 			p = str(turned.p)
 			t = str(turned.t)
 		var based: bool = data.has("bp") or data.has("bt")
+		if zone == "bf" and (p.contains("*") or t.contains("*")):
+			var st := More.star(data)
+			p = str(st.get("p", p))
+			t = str(st.get("t", t))
 		if based:
 			var nb := Combat.base(data, Vector2i.ZERO)
 			p = str(nb.x)

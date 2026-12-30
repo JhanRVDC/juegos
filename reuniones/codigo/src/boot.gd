@@ -4,8 +4,8 @@ extends Node
 
 signal changed
 
-const VERSION := "1.6.1"
-const CODE := 115
+const VERSION := "1.7"
+const CODE := 116
 ## Dónde está versiones.json: la web y, si no responde, el mismo archivo en GitHub.
 const WEB := ["https://jhanrvdc.github.io/juegos/versiones.json", "https://raw.githubusercontent.com/JhanRVDC/juegos/main/versiones.json"]
 const DIR := "user://actualizacion/"

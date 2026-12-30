@@ -259,6 +259,26 @@ func obey(e: Dictionary) -> void:
 				say("ve contrarrestada %s." % tag(s))
 		"mktoken":
 			add_token("", str(e.x.get("n", "Ficha")).left(30), clampi(int(e.n), 1, 20), e.x)
+		"phase":
+			phase_out(mine.call(e.u))
+		"flag":
+			var key := _turn_key()
+			var f := str(e.f)
+			if f in ["ub", "nb"]:
+				edit(mine.call(e.u), func(c): c[f] = key, "este turno %s no puede " + ("bloquear." if f == "nb" else "ser bloqueada."))
+		"poison":
+			stat("poison", int(e.n))
+		"show":
+			reveal(me.zones.hand, "Mano de %s" % pname(pid), str(e.who))
+		"eff":
+			do_eff(e)
+		"livingdeath":
+			var up: Array = me.zones.gy.filter(is_creature).map(func(c): return c.u)
+			var down: Array = me.zones.bf.filter(is_creature).map(func(c): return c.u)
+			if down.size() > 0:
+				move(down, "gy", {"sac": true})
+			if up.size() > 0:
+				move(up, "bf", {"put": true})
 		"extop":
 			top_to(int(e.n), "ex")
 		"blink":
@@ -303,6 +323,72 @@ func obey(e: Dictionary) -> void:
 			var l: Array = me.zones.bf.filter(func(c): return (is_creature(c) or e.get("all", false) and default_row(c) != 2) and (e.get("to_ex", false) or not Combat.has(c, "indestructible")))
 			if l.size() > 0:
 				move(l.map(func(c): return c.u), "ex" if e.get("to_ex", false) else "gy")
+
+## Una carta de otro me manda hacer algo con mis cosas.
+signal ordered(src: Dictionary, eff: String)
+func do_eff(e: Dictionary) -> void:
+	ordered.emit(e.get("src", {}), str(e.eff))
+
+## Sale de fase: deja de contar hasta mi próximo enderezar, con todo lo que lleve puesto.
+func phase_out(uids: Array) -> void:
+	var all: Array = uids.duplicate()
+	for c in me.zones.bf:
+		if uids.has(c.get("a", "")) and not all.has(c.u):
+			all.append(c.u)
+	if all.is_empty():
+		return
+	mark()
+	var l: Array = me.zones.bf.filter(func(c): return all.has(c.u))
+	me.zones.bf = me.zones.bf.filter(func(c): return not all.has(c.u))
+	me["ph"] = me.get("ph", []) + l
+	_commit()
+	say("%s sale de fase." % ", ".join(l.slice(0, 8).map(tag)) if l.size() < 9 else "%d permanentes salen de fase." % l.size())
+	act("remove", l.size())
+
+func phase_in() -> void:
+	var l: Array = me.get("ph", [])
+	if l.is_empty():
+		return
+	me["ph"] = []
+	me.zones.bf.append_array(l)
+	_commit()
+	say("vuelve de fase: %s." % ", ".join(l.slice(0, 8).map(tag)))
+
+## Esta carta pasa a ser copia de otra. Se deshace al irse de la mesa, o al acabar el turno.
+func become(uid: String, src: Dictionary, turn: bool) -> void:
+	var f := find(uid)
+	if f.is_empty() or src.is_empty():
+		return
+	mark()
+	var c: Dictionary = f[2]
+	if not c.has("was"):
+		c["was"] = {"s": c.s, "n": c.n, "f": int(c.get("f", 0))}
+		if c.has("x"):
+			c.was["x"] = c.x
+	if turn:
+		c["wt"] = _turn_key()
+	c.s = src.get("s", "")
+	c.n = src.get("n", "")
+	c["f"] = int(src.get("f", 0))
+	c.erase("x")
+	if src.has("x"):
+		c["x"] = src.x
+	c["r"] = default_row(c)
+	_loyalty(c)
+	_commit()
+	say("%s pasa a ser una copia." % tag(c))
+
+func _unbecome(c: Dictionary) -> void:
+	if not c.has("was"):
+		return
+	c.s = c.was.s
+	c.n = c.was.n
+	c["f"] = c.was.f
+	c.erase("x")
+	if c.was.has("x"):
+		c["x"] = c.was.x
+	c.erase("was")
+	c.erase("wt")
 
 func join_room(code: String) -> void:
 	_blank()
@@ -829,7 +915,7 @@ func _deal() -> void:
 		"zones": {"lib": [], "hand": [], "bf": [], "gy": [], "ex": [], "cmd": []}}, true)
 	me.merge(keep, true)
 	me["cmds"] = []
-	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "easy", "xt", "xc"]:
+	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "easy", "xt", "xc", "ph", "ring", "nomax", "ban", "sure", "cs"]:
 		me.erase(k)
 	for c in deck.cards:
 		for i in int(c.q):
@@ -907,6 +993,9 @@ func tag(c: Dictionary) -> String:
 	return "[[%s|%s]]" % [c.s, Cards.display_name(c.s, c.n)]
 
 func _clean(c: Dictionary) -> Dictionary:
+	if c.has("was"):
+		c = c.duplicate(true)
+		_unbecome(c)
 	var k := {"u": c.u, "s": c.s, "n": c.n, "o": c.o, "t": false}
 	for f in ["cm", "k", "x", "im", "imf"]:
 		if c.has(f):
@@ -1060,6 +1149,29 @@ func _seek(c: Dictionary) -> void:
 func _enter(k: Dictionary, src: String, slow: Array, asks: Array) -> void:
 	if self != Game or me.mode == "manual" or not table.on or k.get("fd", false):
 		return
+	# contadores con los que entra, suyos o que le dan otras mías
+	var cw := More.comes_with(k)
+	if cw.size() > 0:
+		if int(cw.n) > 0:
+			if not k.has("c"):
+				k["c"] = {}
+			k.c[cw.kind] = int(k.c.get(cw.kind, 0)) + int(cw.n)
+		elif int(cw.n) < 0:
+			asks.append([k.u, {"counters": cw.kind}])
+	for q in me.zones.bf:
+		var tx := Combat.text(q)
+		if q.u == k.u or not tx.contains("enters with an additional"):
+			continue
+		var em := Combat.rx("each (?:other )?([^.\\n]*?) you control enters with an additional ([+-]1/[+-]1) counter on it(?: for each ([^.\\n]+))?").search(tx)
+		if em and More._board(k, em.get_string(1)):
+			var by: int = 1 if em.get_string(3) == "" else maxi(0, More.value("the number of " + em.get_string(3).replace(" you already control", " you control"), q))
+			if by > 0:
+				if not k.has("c"):
+					k["c"] = {}
+				k.c[em.get_string(2)] = int(k.c.get(em.get_string(2), 0)) + by
+	var cp := Combat.rx("you may have (?:~|this [a-z]+|[^.\\n]{1,40}?) enter(?: the battlefield)? as a copy of (?:any|an?|another) ([^.,\\n]*?)(?: on the battlefield)?(?: with mana value [^.,]*)?(?=[.,]|$)").search(Combat.text(k))
+	if cp:
+		asks.append([k.u, {"copy": cp.get_string(1)}])
 	if Combat.text(k).contains("choose a creature type") and default_row(k) != 2:
 		asks.append([k.u, {"type": true}])
 	if src == "lib" and now() - seek_at < 90 and Combat.rx("onto the battlefield tapped").search(seek):
@@ -1135,6 +1247,8 @@ func move(uids: Array, zone: String, o := {}) -> void:
 				k["f"] = c.f
 			k["r"] = o.get("row", default_row(k))
 			k.t = o.get("tapped", false)
+			if o.has("with"):
+				k.merge(o.with, true)
 			if src != "bf":
 				if (src in ["hand", "cmd"] or o.get("cast", false)) and not o.get("tapped", false) and not o.get("put", false):
 					ev["land" if default_row(k) == 2 else "cast"].append(_pub(k))
@@ -1193,6 +1307,9 @@ func move(uids: Array, zone: String, o := {}) -> void:
 			say("exilia %s de %s." % [txt, ZONES[from_zone]])
 		else:
 			say("mueve %s de %s a %s." % [txt, ZONES[from_zone], dest])
+	for q in paid:
+		if default_row(q[0]) != 2 or o.get("spell", false):
+			Rules.count_cast(self, q[0])
 	if self == Game:
 		for q in paid:
 			if default_row(q[0]) == 2 and not o.get("spell", false):
@@ -1207,6 +1324,9 @@ func move(uids: Array, zone: String, o := {}) -> void:
 	for k in ["cast", "land"]:
 		if ev[k].size() > 0:
 			sig({"e": k, "cards": ev[k]})
+	for c in ev.enter:
+		if self == Game and str(Cards.db.get(str(c.get("s", "")), {}).get("type", "")).contains("Saga") and not find(c.u).is_empty() and int(find(c.u)[2].get("c", {}).get("capítulo", 0)) == 1:
+			W.happened.call_deferred(pid, {"e": "chapter", "c": c, "n": 1})
 	for k in acts:
 		act(k, acts[k])
 	for k in ["enter", "sac", "dies", "leave", "discard", "togy", "fromgy"]:
@@ -1471,10 +1591,19 @@ func tap(uids: Array) -> void:
 func untap_all() -> void:
 	mark()
 	var any: bool = me.zones.bf.any(func(c): return c.t and not c.get("nu", false))
+	phase_in()
+	var held: Array = []
 	for c in me.zones.bf:
-		if not c.get("nu", false):
+		if self == Game and me.mode == "manual":
+			if not c.get("nu", false):
+				c.t = false
+		elif not Rules.stuck(self, c):
 			c.t = false
+		elif c.t and not c.get("nu", false):
+			held.append(tag(c))
 	_commit()
+	if held.size() > 0:
+		say("%s no se endereza." % ", ".join(held))
 	say("endereza todo.")
 	if self == Game:
 		Purse.fresh(any)
@@ -1496,6 +1625,11 @@ func counter(uids: Array, kind: String, d: int) -> void:
 			var f := find(u)
 			if not f.is_empty():
 				W.happened(pid, {"e": "level", "c": _pub(f[2]), "lv": int(f[2].c.get("nivel", 1))})
+	if kind == "capítulo" and d > 0:
+		for u in uids:
+			var f := find(u)
+			if not f.is_empty():
+				W.happened(pid, {"e": "chapter", "c": _pub(f[2]), "n": int(f[2].c.get("capítulo", 1))})
 	if d > 0:
 		W.happened(pid, {"e": "counter", "cards": uids.filter(func(u): return not find(u).is_empty()).map(func(u): return _pub(find(u)[2]))})
 
@@ -1766,6 +1900,11 @@ func pass_turn() -> void:
 		if int(table.phase) == 4:
 			_strike_people()
 		_end_attack()
+		for c in me.zones.bf:
+			if c.has("wt"):
+				_unbecome(c)
+				c["r"] = default_row(c)
+		_commit()
 	var o: Array = table.order
 	var i := o.find(table.active)
 	var turn := int(table.turn)

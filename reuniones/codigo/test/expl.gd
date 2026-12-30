@@ -1,0 +1,9 @@
+extends "res://test/purse.gd"
+func _ready():
+	await w(1); main = get_parent(); await decks(); Lang.use("es"); var ds := Cards.list_decks(); Game.profile["mode"] = "ayudas"; main.start_solo(ds[0], [{"name": "Rufo", "deck": ds[1]}], 3, 5.0); await w(3); Net.paused = true; t = main.screen; Game.set_table({"active": Game.pid, "on": true}); await turn(5); await add("Island"); await add("Wall of Omens")
+	for n in ["The Pride of Hull Clade", "Obeka, Splitter of Seconds", "Yarok, the Desecrated", "Mr. House, President and CEO", "Cultivate", "Swords to Plowshares", "Rhystic Study", "Sheoldred, the Apocalypse", "Smothering Tithe", "Craterhoof Behemoth", "Lightning Greaves", "Jace Beleren", "Yavimaya Coast", "Misty Rainforest", "Cryptic Command", "Goblin Chieftain", "Doubling Season", "Atraxa, Praetors' Voice", "Meren of Clan Nel Toth", "Krenko, Mob Boss", "Teferi's Protection", "Sol Ring", "Cyclonic Rift", "Korvold, Fae-Cursed King", "Animate Dead", "Grave Titan", "Ghostly Prison", "Dockside Extortionist", "Path to Exile", "Eternal Witness", "Beast Within", "Avenger of Zendikar", "Sun Titan", "Solemn Simulacrum", "Fierce Guardianship", "Toxic Deluge", "Rampant Growth", "Skullclamp", "Propaganda", "Blood Artist"]:
+		var c = await add(n, "hand"); print("=== ", n)
+		for r in Explain.card(c): print("  [", r[2], "] ", r[0].left(110)); for x in r[1]: print("       ", x); if r[3] != "": print("       (falta) ", r[3])
+		print("  palabras: ", Explain.words(c).map(func(x): return x[0]))
+	var pr = await add("The Pride of Hull Clade", "hand"); t.explain(pr); await w(1.5); await shot("ex1"); UI.close(t.get_child(t.get_child_count() - 1).find_children("*", "VBoxContainer", true, false)[0]); await w(.3); var ko = await add("Korvold, Fae-Cursed King"); t.explain(ko); await w(1); await press("Aclaraciones oficiales"); await w(2.5); await shot("ex2")
+	print("FIN"); get_tree().quit()

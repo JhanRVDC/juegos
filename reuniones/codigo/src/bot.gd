@@ -249,7 +249,7 @@ func _turn() -> void:
 	if alive():
 		await _go(6)
 		await _triggers("at the beginning of your end step, ")
-		while me.zones.hand.size() > 7:
+		while me.zones.hand.size() > Rules.max_hand(self):
 			var h: Array = me.zones.hand.duplicate()
 			h.sort_custom(func(a, b): return _want(a) < _want(b))
 			move([h[0].u], "gy")
@@ -278,6 +278,8 @@ func _main() -> void:
 		for c in me.zones.hand + me.zones.cmd:
 			var s := _score(c)
 			if s <= top:
+				continue
+			if Rules.forbids(self, c, "cmd" if me.zones.cmd.has(c) else "hand") != "":
 				continue
 			var p = pay_plan(str(Cards.db.get(c.s, {}).get("mana", "")), int(me.tax.get(c.u, 0)) * 2)
 			if p != null:
@@ -694,6 +696,9 @@ func _attack() -> void:
 	for p in foes():
 		mean += _threat(p) / foes().size()
 	for p in foes():
+		var fee := Rules.toll(self, p)
+		if fee > 0 and pay_plan("{%d}" % fee) == null:
+			continue
 		var b: Array = others[p].zones.bf
 		var walls: Array = b.filter(func(c): return is_creature(c) and not c.t)
 		var go: Array = []
@@ -729,6 +734,16 @@ func _attack() -> void:
 	beaten = {}
 	if plan.is_empty():
 		return
+	var cost := Rules.toll(self, best)
+	if cost > 0:
+		# paga por las que pueda, de la más fuerte a la más floja
+		plan.sort_custom(func(a, b): return Combat.pt(a, bf()).x > Combat.pt(b, bf()).x)
+		while plan.size() > 0 and pay_plan("{%d}" % (cost * plan.size())) == null:
+			plan.pop_back()
+		if plan.is_empty():
+			return
+		pay(pay_plan("{%d}" % (cost * plan.size())))
+		say("paga %d por atacar." % (cost * plan.size()))
 	# con poca vida se guarda a alguien en casa
 	if int(me.life) < 14 and top < 100 and plan.size() > 1:
 		plan.sort_custom(func(a, b): return Combat.pt(a, bf()).y < Combat.pt(b, bf()).y)
@@ -784,6 +799,16 @@ func _defend() -> void:
 		tell(from, {"act": "gy", "u": r.da, "why": "Mueren al ser bloqueadas", "src": {"s": "", "n": ""}}, "ask")
 
 # ---------------------------------------------------------------- lo que me dicen
+
+func do_eff(e: Dictionary) -> void:
+	var t := str(e.eff)
+	var fx := effects(t)
+	if fx.size() > 0:
+		_run(fx, e.get("src", {}))
+	elif t.contains("sacrifice"):
+		obey({"act": "sac"})
+	elif t.contains("discard"):
+		obey({"act": "discard", "n": 1})
 
 func _event(from: String, e: Dictionary) -> void:
 	super(from, e)

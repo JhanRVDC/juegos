@@ -32,9 +32,21 @@ static func parse(t: String) -> Array:
 			continue
 		for s in line.split("."):
 			s = s.strip_edges()
-			if s.contains("until") or s.contains("as long as") and not s.begins_with("as long as it's your turn") or s.contains("for each") or s.contains("where x") or s.contains("if ") or s.contains("attacking") or s.contains("during") and not s.begins_with("during your turn, "):
+			if s.contains("until") or s.contains("as long as") and not s.begins_with("as long as it's your turn") or s.contains("if ") or s.contains("attacking") or s.contains("during") and not s.begins_with("during your turn, "):
 				continue
 			var e := {"p": 0, "t": 0, "kw": [], "other": false, "need": []}
+			# cantidades que cambian: "por cada...", "donde X es..."
+			var each := Combat.rx(" for each ([^.]+)$").search(s)
+			if each:
+				e["each"] = "the number of " + each.get_string(1)
+				s = s.replace(each.get_string(0), "")
+			each = Combat.rx(",? where x is ([^.]+)$").search(s)
+			if each:
+				e["each"] = each.get_string(1)
+				s = s.replace(each.get_string(0), "").replace("+x/+x", "+1/+1").replace("+x/+0", "+1/+0").replace("+0/+x", "+0/+1").replace("-x/-x", "-1/-1").replace("-x/-0", "-1/-0")
+			var alone := Combat.rx("^~ (gets? [+-]\\d+/[+-]\\d+.*)$").search(s)
+			if alone and not e.has("each") and not e.has("when"):
+				continue
 			var rest := ""
 			for turn in ["during your turn, ", "as long as it's your turn, "]:
 				if s.begins_with(turn):
@@ -51,7 +63,10 @@ static func parse(t: String) -> Array:
 				out.append(e)
 				continue
 			var m := Combat.rx("^(?:equipped|enchanted) (?:creature|permanent) (gets? .*|has .*)$").search(s)
-			if m:
+			if alone:
+				e["who"] = "self"
+				rest = alone.get_string(1)
+			elif m:
 				e["who"] = "host"
 				rest = m.get_string(1)
 			else:
@@ -110,9 +125,27 @@ static func all() -> Array:
 		for c in Game.state(p).get("zones", {}).get("bf", []):
 			if c.get("fd", false):
 				continue
-			for e in ([c.fx] if c.has("fx") else parse(Combat.text(c))):
+			for e in ([c.fx] if c.has("fx") else parse(_named(c))):
+				if e.has("each"):
+					var v := More.value(e.each, c, p)
+					if v <= 0:
+						continue
+					e = e.duplicate()
+					e.p = int(e.p) * v
+					e.t = int(e.t) * v
 				_list.append([p, c, e])
 	return _list
+
+## El texto con "~" donde se nombra a sí misma.
+static func _named(c: Dictionary) -> String:
+	var t := Combat.text(c)
+	if not t.contains("gets +") and not t.contains("gets -"):
+		return t
+	var n := str(c.get("n", "")).split(" // ")[0].to_lower()
+	t = t.replace(n, "~")
+	if n.contains(","):
+		t = t.replace(n.split(",")[0], "~")
+	return Combat.rx("\\bthis creature\\b").sub(t, "~", true)
 
 static func _type(c: Dictionary) -> String:
 	if c.has("x"):
@@ -126,6 +159,8 @@ static func _reach(x: Array, c: Dictionary, p: String) -> bool:
 	var e: Dictionary = x[2]
 	if e.get("when", "") == "mine" and Game.table.active != x[0]:
 		return false
+	if e.who == "self":
+		return x[1].u == c.u
 	if e.who == "host":
 		return x[1].get("a", "") == c.u
 	if e.who == "mine" and x[0] != p or e.who == "foes" and x[0] == p:

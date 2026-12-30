@@ -59,6 +59,26 @@ static func _key(cols: Dictionary) -> String:
 
 ## Lo que da un texto como "add {g}{g}" o "add one mana of any color": ["G", "G"]
 static func made(a: String) -> Array:
+	if a.contains("devotion to that color"):
+		var top := []
+		for w in Watch.COLORS:
+			var v := More.value("your devotion to " + w, {})
+			if v > top.size():
+				top = range(v).map(func(_i): return Watch.COLORS[w])
+		return top
+	var many := Combat.rx("(?:an amount of|x|that much) (?:\\{[wubrgc]\\}|mana)[^.]*?(?:equal to|where x is) ([^.]+)").search(a)
+	if many:
+		var one := Combat.rx("(?:an amount of|x) \\{([wubrgc])\\}").search(a)
+		var o: Array = []
+		for i in maxi(0, More.value(many.get_string(1), {})):
+			o.append(one.get_string(1).to_upper() if one else ANY)
+		return o
+	if a.begins_with("for each color among"):
+		var has := {}
+		for c in Game.me.zones.bf:
+			for k in Watch._colors(c):
+				has[k] = true
+		return has.keys()
 	var n := 1
 	var each := Combat.rx("for each ([^.,]+)").search(a)
 	if each:
@@ -121,7 +141,7 @@ static func options(c: Dictionary) -> Array:
 	var o: Array = []
 	var cols := {}
 	var sore := {}   # colores que solo salen perdiendo vida
-	for m in Combat.rx("(?:^|\\n)([^\\n:]*?)\\{t\\}([^\\n:]*): add ([^.\\n]*)([^\\n]*)").search_all(t):
+	for m in Combat.rx("(?:^|\\n)([^\\n:]*?)\\{t\\}([^\\n:]*): (?:choose a color\\. )?(?:add )?((?<=add )[^.\\n]*|for each color among[^.\\n]*)([^\\n]*)").search_all(t):
 		var before := m.get_string(1) + m.get_string(2)
 		var pay := ""
 		for s in Combat.rx("\\{[^}t]+\\}").search_all(before):
@@ -338,6 +358,8 @@ static func auto() -> bool:
 
 static var chosen = null    # con qué ha dicho el jugador que paga: [uids], o null
 static var eaten: Array = []   # tesoros gastados al pagar
+static var alt = null      # otro coste en vez del suyo: "{1}{U}", "" gratis, o null
+static var plus := ""      # lo que se paga de más (estímulo...)
 static var other := false     # esta vez se paga de otra forma
 
 ## Lo que se podría girar: [[carta, maná], ...]. "all" añade criaturas y tesoros.
@@ -422,7 +444,9 @@ static func price(c: Dictionary, from: String) -> Dictionary:
 	var cost := str(k.get("mana", ""))
 	if cost == "" and float(k.get("cmc", 0)) > 0:
 		cost = "{%d}" % int(k.cmc)
-	var d := parse(cost)
+	if alt != null:
+		cost = str(alt)
+	var d := parse(cost + plus)
 	var tax := maxi(int(Game.me.tax.get(c.u, 0)), int(Game.me.get("cc", {}).get(c.u, 0))) * 2 if from == "cmd" else 0
 	d.gen = maxi(0, d.gen + tax - _off(c) - maxi(0, _own_off(c)))
 	return d
@@ -447,14 +471,53 @@ static func _mine() -> String:
 static func _off(c: Dictionary) -> int:
 	var ty := Watch._types(c).to_lower()
 	var n := 0
-	for q in Game.me.zones.bf:
-		for m in Combat.rx("([^.\\n]*?)spells?[^.\\n]*? costs? \\{(\\d+)\\} less").search_all(Combat.text(q)):
-			var kinds: Array = ["creature", "artifact", "enchantment", "instant", "sorcery", "planeswalker"].filter(func(k): return m.get_string(1).contains(k))
-			if q.has("ct") and m.get_string(0).contains(str(q.ct)) and not ty.contains(str(q.ct)):
+	for q in Game.me.zones.bf + Game.me.zones.cmd.filter(func(x): return Combat.text(x).contains("command zone")):
+		if q.u == c.get("u", ""):
+			continue
+		var tx := Combat.text(q)
+		if ty.contains("instant") or ty.contains("sorcery"):
+			for m in Combat.rx("instant and sorcery spells you cast have affinity for ([a-z]+)").search_all(tx):
+				n += maxi(0, More.value("the number of " + m.get_string(1) + " you control", q))
+		for m in Combat.rx("([^.\\n]*?)spells?( you cast)?([^.\\n]*?) costs? ((?:\\{[^}]+\\})+) less to cast(?: for each ([^.\\n]+))?").search_all(tx):
+			if not _covers(m.get_string(1).get_slice(", ", m.get_string(1).count(", ")) + m.get_string(3), c, ty, q):
 				continue
-			if kinds.is_empty() or kinds.any(func(k): return ty.contains(k)):
-				n += int(m.get_string(2))
+			var d := parse(m.get_string(4))
+			var by := 1
+			if m.get_string(5) != "":
+				by = maxi(0, More.value("the number of " + m.get_string(5), q))
+			n += (int(d.gen) + d.pips.size()) * by
 	return n
+
+## ¿Es esta carta de las que abarata "other dragon ", "colorless ", "creature "...?
+static func _covers(noun: String, c: Dictionary, ty: String, q: Dictionary) -> bool:
+	if noun.contains("opponent") or noun.contains("graveyard") or noun.contains("from exile") or noun.contains("first ") or noun.contains("this ") or noun.contains("that target"):
+		return false
+	var k: Dictionary = Cards.db.get(str(c.get("s", "")), {})
+	var m := Combat.rx("with mana value (\\d+) or (greater|less)").search(noun)
+	if m and (float(k.get("cmc", 0)) < int(m.get_string(1)) if m.get_string(2) == "greater" else float(k.get("cmc", 0)) > int(m.get_string(1))):
+		return false
+	noun = noun.get_slice(" with ", 0).get_slice("—", noun.get_slice(" with ", 0).count("—"))
+	var cols := Watch._colors(c)
+	for part in Combat.rx(" and/or | and | or ").sub(noun, "|", true).split("|"):
+		var good := true
+		for w in part.split(" ", false):
+			if w in ["other", "each", "all", "you", "cast", "your", "the", "a", "an", "spells", "spell"]:
+				continue
+			elif w == "colorless":
+				good = good and cols.is_empty()
+			elif w == "multicolored":
+				good = good and cols.size() > 1
+			elif Watch.COLORS.has(w):
+				good = good and Watch.COLORS[w] in cols
+			elif w == "noncreature":
+				good = good and not ty.contains("creature")
+			elif w == "historic":
+				good = good and (ty.contains("artifact") or ty.contains("legendary") or ty.contains("saga"))
+			else:
+				good = good and (ty.contains(w) or ty.contains(More.one(w)))
+		if good:
+			return true
+	return false
 
 static func _heard(t: String) -> void:
 	if cast_turn != Game._turn_key():
@@ -475,6 +538,9 @@ static func cast(c: Dictionary, from: String) -> void:
 	var back: bool = int(c.get("f", 0)) > 0
 	if cost == "" and float(k.get("cmc", 0)) > 0:
 		cost = "{%d}" % int(k.cmc)
+	if alt != null:
+		cost = str(alt)
+	cost += plus
 	var tax := 0
 	if from == "cmd":
 		# el impuesto lo apunta el jugador; aquí se cuentan las veces por si se olvida
@@ -488,6 +554,8 @@ static func cast(c: Dictionary, from: String) -> void:
 	var cut := _own_off(c)
 	if cut >= 0 and t.contains("less to cast") and Combat.rx(OTHER).search(Combat.rx("[^.\\n]*less to cast[^.\\n]*|affinity for [a-z]+").sub(t, "", true)) == null and not back:
 		sure = true
+	if alt != null or plus != "":
+		sure = not cost.contains("X")
 	owe(cost, tax - _off(c) - maxi(0, cut), c, sure and not other)
 	var ty := str(k.get("type", ""))
 	if not my_turn() and not ty.contains("Instant") and not t.contains("flash") and not _said().contains("flash") and not _said().contains("any time you could cast an instant"):
