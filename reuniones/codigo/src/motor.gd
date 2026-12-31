@@ -163,7 +163,15 @@ func open(url := "ws://127.0.0.1:%d" % PORT, wait := 90.0) -> bool:
 		await get_tree().create_timer(.7).timeout
 	return false
 
+var _beat := 0
+## Señal de vida: sin ella, a los tres minutos el motor da por perdido a quien está pensando.
+func _alive() -> void:
+	if up and Time.get_ticks_msec() - _beat > 12000:
+		_beat = Time.get_ticks_msec()
+		tell("ping", ["", "vivo"])
+
 func _process(_d: float) -> void:
+	_alive()
 	if not up:
 		return
 	ws.poll()
