@@ -3,8 +3,8 @@ extends Control
 
 const TABS := ["Jugar", "Mazos", "Tu mesa", "Ajustes", "Ayuda"]
 const NEWS := [
-	["1.7.3", ["El estilo del menú se ve de fondo en toda la portada", "La casilla de Tu mesa enseña tu tapete y tu reverso"]],
-	["1.7.2", ["Más de mil mazos guardados en tu ordenador, por si Moxfield no va; se renuevan cada semana", "Foto y nombre del comandante en el buscador, y filtro por bracket", "Informe de partidas: apunta las cartas que el juego no ha sabido hacer"]]]
+	["1.7.4", ["Crear, explorar y añadir mazo ya no parecen mazos tuyos"]],
+	["1.7.3", ["El estilo del menú se ve de fondo en toda la portada", "La casilla de Tu mesa enseña tu tapete y tu reverso"]]]
 static var tab := 0
 var main: Control
 var arts: Array = []      # ilustraciones de los comandantes, la del último mazo primero
@@ -224,7 +224,7 @@ func _play() -> void:
 	v.add_child(err)
 	var rooms := Game.saved_rooms()
 	if rooms.is_empty():
-		_put(Cell.new("Explorar mazos", "Públicos, para copiar o probar", _art(3), main.explore), 9, 3, 3, 3)
+		_put(Cell.new("Explorar mazos", "Públicos, para copiar o probar", "", main.explore).sign("find"), 9, 3, 3, 3)
 	else:
 		var n: int = mini(rooms.size(), 2)
 		for i in n:
@@ -232,9 +232,9 @@ func _play() -> void:
 			_put(Cell.new(Lang.x("Volver a %s") % Net.pretty_code(r.code), Lang.x("Con %s") % ", ".join(r.names) if r.names.size() > 0 else "", _art(3 + i), func(): _join(r.code)), 9, 3 + i * 3.0 / n, 3, 3.0 / n)
 
 func _decks() -> void:
-	_put(Cell.new("Crear mazo", "A mano o que lo haga el juego", _art(1), func(): main.brew({})), 0, 0, 3, 2)
-	_put(Cell.new("Explorar mazos", "Más de mil guardados, y también Moxfield" if Pack.find("").size() > 0 else "En Moxfield y Archidekt", _art(2), main.explore), 0, 2, 3, 2)
-	_put(Cell.new("Añadir mazo", "Con el enlace o pegando la lista", _art(3), func(): main.deck_editor({}, func(_d): main.home())), 0, 4, 3, 2)
+	_put(Cell.new("Crear mazo", "A mano o que lo haga el juego", "", func(): main.brew({})).sign("new"), 0, 0, 3, 2)
+	_put(Cell.new("Explorar mazos", "Más de mil guardados, y también Moxfield" if Pack.find("").size() > 0 else "En Moxfield y Archidekt", "", main.explore).sign("find"), 0, 2, 3, 2)
+	_put(Cell.new("Añadir mazo", "Con el enlace o pegando la lista", "", func(): main.deck_editor({}, func(_d): main.home())).sign("add"), 0, 4, 3, 2)
 	var l: Control = main._deck_list(func(dk): main.deck_editor(dk, func(_d): main.home()), 176, func(_c): pass)
 	_put(l, 3, 0, 9, 6)
 	for g in l.find_children("*", "GridContainer", true, false):
@@ -265,7 +265,9 @@ func _table() -> void:
 	var s := Cell.new("Estilo del menú", str(st[0][1]) if st.size() > 0 else "Tus colores", "", main._styles)
 	s.under(UI.wood() if UI.style == "mesa" else UI.glow(UI.c1, UI.c2))
 	_put(s, 7, 0, 5, 3)
-	_put(Cell.new("Idioma de las cartas", _lang(str(Game.profile.cards), 2), _art(4), main._languages), 7, 3, 5, 3)
+	var lc := Cell.new("Idioma de las cartas", "Cambia también el de tus mazos guardados", "", main._languages)
+	lc.value = _lang(str(Game.profile.cards), 1)
+	_put(lc, 7, 3, 5, 3)
 
 func _lang(id: String, k: int) -> String:
 	for x in Lang.LIST:
@@ -368,6 +370,39 @@ class Cell extends Button:
 		resized.connect(func(): sm.set_shader_parameter("box", size))
 		load_art()
 
+	## Un dibujo en vez de arte, para que no parezca un mazo.
+	var glyph := ""
+	func sign(k: String) -> Cell:
+		glyph = k
+		for q in ["normal", "pressed", "focus"]:
+			add_theme_stylebox_override(q, UI.box(Color(UI.RAISED, 0.92), 2))
+		add_theme_stylebox_override("hover", UI.box(UI.RAISED.lightened(0.08), 2))
+		return self
+
+	func _icon(s: Vector2) -> void:
+		var h := clampf(s.y * 0.34, 44.0, 120.0)
+		var o := Vector2(24, 24)
+		var w := maxf(3.0, h * 0.07)
+		var c := UI.LIGHT
+		match glyph:
+			"new":
+				# una carta con un más
+				ink.draw_rect(Rect2(o, Vector2(h * 0.72, h)), c, false, w)
+				var m := o + Vector2(h * 0.36, h * 0.5)
+				ink.draw_line(m - Vector2(h * 0.18, 0), m + Vector2(h * 0.18, 0), c, w)
+				ink.draw_line(m - Vector2(0, h * 0.18), m + Vector2(0, h * 0.18), c, w)
+			"find":
+				# una lupa
+				var q := o + Vector2(h * 0.4, h * 0.4)
+				ink.draw_arc(q, h * 0.36, 0, TAU, 64, c, w, true)
+				ink.draw_line(q + Vector2(h, h) * 0.27, q + Vector2(h, h) * 0.58, c, w * 1.4, true)
+			"add":
+				# una flecha que entra en una bandeja
+				var x := o.x + h * 0.5
+				ink.draw_line(Vector2(x, o.y), Vector2(x, o.y + h * 0.6), c, w)
+				ink.draw_polyline([Vector2(x - h * 0.22, o.y + h * 0.4), Vector2(x, o.y + h * 0.63), Vector2(x + h * 0.22, o.y + h * 0.4)], c, w, true)
+				ink.draw_polyline([Vector2(o.x, o.y + h * 0.55), Vector2(o.x, o.y + h), Vector2(o.x + h, o.y + h), Vector2(o.x + h, o.y + h * 0.55)], c, w)
+
 	var on := false
 	func _lit(yes: bool) -> void:
 		if plain:
@@ -405,6 +440,8 @@ class Cell extends Button:
 		while fs > 15 and UI.bold.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > s.x - 40:
 			fs -= 1
 		ink.draw_string(UI.bold, Vector2(20, y), t, HORIZONTAL_ALIGNMENT_LEFT, s.x - 40, fs, UI.TEXT)
+		if glyph != "":
+			_icon(s)
 		if value != "":
 			var v := Lang.x(value)
 			var vs := 52
