@@ -704,9 +704,9 @@ func _text(s: String) -> void:
 	m.text(s)
 
 func _act(a: String) -> void:
+	# la orden ya contesta por sí sola: otro «no» se colaría en la pregunta siguiente y saltaría mi fase principal
 	_done()
 	m.act(a)
-	m.yes(false)
 
 func _bar(t: String, l: Array) -> void:
 	msg.text = Lang.x(t).replace("[", "[lb]")
