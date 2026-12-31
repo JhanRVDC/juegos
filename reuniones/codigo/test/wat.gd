@@ -8,6 +8,6 @@ func _ready():
 	var by := func(k): return l.filter(func(d): return d.name.contains(k))[0]
 	var riv := [{"name": "Quique", "deck": by.call("omnath")}, {"name": "Greta", "deck": by.call("zuko")}, {"name": "Ciro", "deck": by.call("ratones")}]
 	var t0 := Time.get_ticks_msec(); print("empieza ", await main.start_engine(by.call("vampiros"), riv, 2, "Nieves"), " ", Time.get_ticks_msec() - t0, " ms"); t = main.screen
-	await w(9); await shot("w0"); print("MIRA ", t.view.get("turn"), " cola ", t.line.size(), " ", t.m.game); t.speed = 8.0
-	for i in 3: await w(6); print("  turno ", t.view.get("turn"), " cola ", t.line.size(), " ", t.view.players.map(func(p): return [p.name, p.life, p.battlefield.size()]))
-	await shot("w1"); t.paused = true; var a = t.view.get("turn"); await w(3); print("PAUSA ", a == t.view.get("turn")); t.leave.emit(); await w(2); print("FIN ", main.kind); get_tree().quit()
+	await w(9); await shot("w0"); print("MIRA ", t.view.get("turn"), " cola ", t.line.size(), " ", t.m.game); t.speed = 60.0
+	for i in 7: await w(6); print("  turno ", t.view.get("turn"), " cola ", t.line.size(), " ", t.view.players.map(func(p): return [p.name, p.life, p.battlefield.size()]))
+	print("FICHAS ", t.faces); print("HERIDAS ", t.wounds, " ", t.chiefs.values().map(func(c): return [c.n, c.s != ""])); await shot("w1"); t.paused = true; var a = t.view.get("turn"); await w(3); print("PAUSA ", a == t.view.get("turn")); t.leave.emit(); await w(2); print("FIN ", main.kind); get_tree().quit()

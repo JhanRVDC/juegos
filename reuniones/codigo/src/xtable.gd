@@ -230,6 +230,7 @@ func _see(v) -> void:
 		var low: Array = v.players.filter(func(p): return p.name == mats.keys()[0])
 		v["myPlayerId"] = (low[0] if low.size() > 0 else v.players[0]).playerId
 	Game.pid = str(v.get("myPlayerId", ""))
+	_chiefs(v)
 	var all := {}
 	for p in v.players:
 		all[p.playerId] = _person(p, v)
@@ -292,7 +293,10 @@ func _person(p: Dictionary, v: Dictionary) -> Dictionary:
 			var k := _card(c, p.playerId, "cmd")
 			k["cm"] = true
 			z.cmd.append(k)
-			s.cmds.append({"u": k.u, "s": k.s, "n": k.n})
+	for k in chiefs:
+		if chiefs[k].own == p.playerId:
+			s.cmds.append(chiefs[k])
+	s.cd = wounds.get(p.name, {})
 	if p.playerId == v.get("myPlayerId", ""):
 		for c in v.get("myHand", {}).values():
 			z.hand.append(_card(c, p.playerId, "hand"))
@@ -306,6 +310,31 @@ func _person(p: Dictionary, v: Dictionary) -> Dictionary:
 		if int(mp.get(q[0], 0)) > 0:
 			s.pool[q[1]] = int(mp[q[0]])
 	return s
+
+var chiefs := {}             # nombre del comandante y dueño -> {u, s, n, own}
+var wounds := {}             # víctima -> {comandante: daño}
+
+## Quiénes son los comandantes y el daño de combate que ha hecho cada uno, que el motor apunta en su texto.
+func _chiefs(v: Dictionary) -> void:
+	for p in v.players:
+		for c in p.get("commandList", []):
+			if str(c.get("mageObjectType", "")) == "COMMANDER":
+				var k := "%s|%s" % [c.name, c.get("ownerId", p.playerId)]
+				var s := _find(c)
+				if not chiefs.has(k) or chiefs[k].s == "":
+					chiefs[k] = {"u": str(c.id), "s": s, "n": str(c.name), "own": str(c.get("ownerId", p.playerId))}
+	for p in v.players:
+		for c in p.battlefield.values() + p.get("commandList", []) + p.graveyard.values() + p.exile.values():
+			var k := "%s|%s" % [c.get("name", ""), c.get("ownerId", p.playerId)]
+			if not chiefs.has(k):
+				continue
+			for r in c.get("rules", []):
+				if not str(r).contains("combat damage to player"):
+					continue
+				for q in Combat.rx("did (\\d+) combat damage to player ([A-Za-z0-9_]+)").search_all(_flat(str(r))):
+					if not wounds.has(q.get_string(2)):
+						wounds[q.get_string(2)] = {}
+					wounds[q.get_string(2)][chiefs[k].u] = int(q.get_string(1))
 
 func _sorted(a: Array) -> Array:
 	var l: Array = a.map(func(c): return [0 if c.ty.contains("LAND") else 1, float(c.mv), str(c.n), c])
@@ -322,7 +351,11 @@ func _card(c: Dictionary, p: String, z: String) -> Dictionary:
 	var token: bool = c.get("isToken", false) or str(c.get("mageObjectType", "")) == "TOKEN"
 	var nm := str(c.get("name", ""))
 	var down: bool = c.get("faceDown", false) and nm == ""
-	var k := {"u": str(c.get("id", "")), "n": nm, "s": "" if token else _find(c), "o": str(c.get("ownerId", p)), "t": c.get("tapped", false), "ty": ty, "mv": c.get("manaValue", 0), "eng": true}
+	# una ficha que es copia de una carta lleva su nombre; las demás acaban en « Token»
+	var made: bool = token and nm.ends_with(" Token")
+	if made:
+		nm = nm.trim_suffix(" Token")
+	var k := {"u": str(c.get("id", "")), "n": nm, "s": "" if down else (_token(c, nm) if made else _find(c)), "o": str(c.get("ownerId", p)), "t": c.get("tapped", false), "ty": ty, "mv": c.get("manaValue", 0), "eng": true}
 	if str(k.o) == "":
 		k.o = p
 	k["r"] = 0 if ty.contains("CREATURE") else (2 if ty.contains("LAND") else 1)
@@ -337,7 +370,7 @@ func _card(c: Dictionary, p: String, z: String) -> Dictionary:
 	var pw := str(c.get("power", ""))
 	if ty.contains("CREATURE") or ty.contains("VEHICLE"):
 		k["vp"] = [pw, str(c.get("toughness", ""))]
-	if token or k.s == "":
+	if k.s == "":
 		k["x"] = {"n": nm, "type": _type(c), "text": "\n".join(c.get("rules", []).map(func(r): return _flat(str(r)).replace("{this}", nm))), "p": pw if k.has("vp") else "", "t": str(c.get("toughness", "")) if k.has("vp") else "", "or": ""}
 	var cn := {}
 	for q in c.get("counters", []) if c.get("counters") is Array else []:
@@ -363,6 +396,67 @@ static func _type(c: Dictionary) -> String:
 	var up := func(a): return " ".join(a.map(func(x): return str(x).capitalize()))
 	var l: String = up.call(c.get("superTypes", []) + c.get("cardTypes", []))
 	return l + (" — " + up.call(c.subTypes) if c.get("subTypes", []).size() > 0 else "")
+
+const FACES := "user://fichas.json"
+var faces := {}              # nombre, fuerza y color de una ficha -> su carta de Scryfall
+var _asking := {}
+
+## La imagen de una ficha: la de Scryfall con el mismo nombre, fuerza y colores.
+func _token(c: Dictionary, nm: String) -> String:
+	if faces.is_empty():
+		var j = JSON.parse_string(FileAccess.get_file_as_string(FACES)) if FileAccess.file_exists(FACES) else null
+		faces = j if j is Dictionary else {"-": ""}
+	var body: bool = c.get("cardTypes", []).has("CREATURE")
+	# la fuerza de ahora puede llevar contadores: manda la impresa
+	var printed := func(k: String) -> String:
+		var o = c.get("original" + k.capitalize())
+		return str(int(o.get("cardValue", 0))) if o is Dictionary else str(c.get(k, ""))
+	var pt := "%s/%s" % [printed.call("power"), printed.call("toughness")] if body else ""
+	var col := ""
+	for q in [["white", "W"], ["blue", "U"], ["black", "B"], ["red", "R"], ["green", "G"]]:
+		if c.get("color", {}).get(q[0], false):
+			col += q[1]
+	var key := "%s|%s|%s" % [nm, pt, col]
+	if faces.has(key):
+		return faces[key]
+	if not _asking.has(key):
+		_asking[key] = true
+		_ask_token.call_deferred(key, nm, pt, col, "\n".join(c.get("rules", [])).to_lower())
+	return ""
+
+func _ask_token(key: String, nm: String, pt: String, col: String, rules: String) -> void:
+	var r := await Cards.api("/cards/search?unique=cards&q=" + ("t:token !\"%s\"" % nm).uri_encode())
+	var best := {}
+	var top := -99.0
+	for c in r.get("data", []):
+		var f: Dictionary = c.card_faces[0] if c.has("card_faces") and not c.has("image_uris") else c
+		var v := 0.0
+		if pt != "" and "%s/%s" % [f.get("power", ""), f.get("toughness", "")] == pt:
+			v += 4
+		var cl: Array = f.get("colors", c.get("colors", []))
+		var same := cl.size() == col.length()
+		for x in cl:
+			same = same and col.contains(str(x))
+		v += 3 if same else 0
+		for w in ["flying", "haste", "trample", "lifelink", "vigilance", "deathtouch", "menace", "can't block"]:
+			if rules.contains(w) == str(f.get("oracle_text", "")).to_lower().contains(w):
+				v += 0.4
+		if v > top:
+			top = v
+			best = c
+	if best.is_empty():
+		if r.has("data") or r.get("object", "") == "error" and not r.get("net", false):
+			faces[key] = ""
+		else:
+			_asking.erase(key)
+		return
+	Cards.add(best)
+	faces[key] = best.id
+	var w := FileAccess.open(FACES, FileAccess.WRITE)
+	if w:
+		w.store_string(JSON.stringify(faces))
+	if is_inside_tree():
+		_resee()
 
 ## La carta de Scryfall con esa edición y número. Si no se conoce, se pide.
 func _find(c: Dictionary) -> String:

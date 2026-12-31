@@ -323,7 +323,7 @@ func _betas() -> void:
 		v.add_child(UI.label("Ya lo tienes en el portapapeles.", 18))), 0, 3, 6, 3)
 	var c := Cell.new("Qué es esto", "", "", Callable())
 	_put(c, 6, 0, 6, 6)
-	var t := UI.label("La versión 2.0 usará XMage, un motor de Magic de código abierto con decenas de miles de cartas programadas. Aquí puedes probarlo antes.\n\nYa va: triggers, pila, combate, objetivos, pago de maná automático e IA.\n\nTodavía no: jugar con amigos, mover cartas a mano, el daño de comandante a la vista y las repeticiones. Parte de los avisos sale en inglés.\n\nLa mesa de siempre sigue igual en Jugar.\n\nXMage y Playmat son de sus autores, con licencia MIT.", 18)
+	var t := UI.label("La versión 2.0 usará XMage, un motor de Magic de código abierto con decenas de miles de cartas programadas. Aquí puedes probarlo antes.\n\nYa va: triggers, pila, combate, objetivos, pago de maná automático e IA.\n\nTodavía no: jugar con amigos, mover cartas a mano y las repeticiones. Parte de los avisos sale en inglés.\n\nLa mesa de siempre sigue igual en Jugar.\n\nXMage y Playmat son de sus autores, con licencia MIT.", 18)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t.set_anchors_preset(PRESET_FULL_RECT)
 	t.offset_left = 22
