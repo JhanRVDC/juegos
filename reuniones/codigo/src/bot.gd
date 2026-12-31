@@ -671,7 +671,7 @@ func _make(e: Array, src: Dictionary) -> void:
 # ---------------------------------------------------------------- combate
 
 func _can_attack(c: Dictionary) -> bool:
-	return is_creature(c) and not c.t and not c.has("a") and not Combat.has(c, "defender") and not Combat.text(c).contains("can't attack") and (int(came.get(c.u, -1)) != _tn() or Combat.has(c, "haste")) and Combat.pt(c, bf()).x > 0
+	return is_creature(c) and not c.t and not c.has("a") and not Combat.has(c, "defender") and not Extra.barred(c, "attack") and (int(came.get(c.u, -1)) != _tn() or Combat.has(c, "haste")) and Combat.pt(c, bf()).x > 0
 
 ## Lo peligroso que parece cada uno: su mesa, su mano y lo sobrado que va de vida.
 func _threat(p: String) -> float:

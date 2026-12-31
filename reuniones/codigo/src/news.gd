@@ -3,6 +3,7 @@ extends RefCounted
 ## Lo que ha cambiado en cada versión, la última primero.
 
 const LIST := [
+	["1.7.6", "31/12/2026", ["Jugar cartas desde arriba de la biblioteca o desde el cementerio cuando otra carta te deja", "Regeneración, armadura umbra, daño y robos doblados, dioses que aún no son criaturas", "Habilidades que un equipo o un aura le da a la criatura", "Clases, estación, mazmorras, iniciativa y muchas palabras clave más", "Pacifism, defensor y parecidas: el juego no deja atacar o bloquear"]],
 	["1.7.5.1", "31/12/2026", ["Busca actualizaciones solo cada 5 minutos, y te vuelve a avisar si sale otra después de pulsar Luego"]],
 	["1.7.5", "31/12/2026", ["Lo que pasa «en el próximo paso final» o mantenimiento lo hace el juego cuando toca", "The One Ring, Chaos Warp, Mox Diamond, Sylvan Library, Teferi's Protection, Animate Dead, Living Death y más", "Auras que convierten a una criatura en otra cosa", "3.000 mazos guardados para buscar", "Historial de versiones completo"]],
 	["1.7.4", "31/12/2026", ["Crear, explorar y añadir mazo tienen su propio dibujo"]],

@@ -25,6 +25,12 @@ var fresh: Array = [] # lo último creado
 const KEYLINE := "^(flashback|overload|kicker|multikicker|buyback|(?:basic )?[a-z ]*cycling|transmute|unearth|harmonize|bargain|gift |entwine|escalate|evoke|madness|suspend|foretell|spree|jump-start|storm|convoke|delve|cascade|replicate|retrace|splice|epic|rebound|split second|affinity|improvise|this spell costs|you may [^.]*rather than pay|if [^.]*(?:without paying|rather than pay)|you have no maximum|~ costs|this spell can't|cast this spell only|if this spell)"
 
 static func _lines(c: Dictionary) -> Array:
+	if c.has("u") and not c.has("_q"):
+		var gv := Extra.quotes(c, Watch._who_has(c)).filter(func(t): return t.contains(":"))
+		if gv.size() > 0:
+			return _lines(c.merged({"_q": true})) + gv.map(func(t): return str(t).to_lower())
+	if c.has("ga") and not c.has("_ga"):
+		return _lines(c.merged({"_ga": true})) + [str(c.ga).to_lower()]
 	if c.get("fd", false) or c.get("s", "") == "" and not c.has("x") or Lands.moon(c) != "":
 		return []
 	var n := str(c.get("n", "")).split(" // ")
@@ -50,6 +56,14 @@ static func abilities(c: Dictionary) -> Array:
 		var m := Combat.rx("^equip(?: [a-z ]+)?(?:—| )(\\{.*\\}|[^{]*)\\.?$").search(l)
 		if m:
 			o.append({"cost": m.get_string(1), "eff": "equip", "text": say, "zone": "bf"})
+			continue
+		m = Combat.rx("^((?:\\{[^}]+\\})+): level (\\d)$").search(l)
+		if m:
+			if int(c.get("c", {}).get("nivel", 1)) == int(m.get_string(2)) - 1:
+				o.append({"cost": m.get_string(1), "eff": "@level", "text": say, "zone": "bf"})
+			continue
+		if l == "station":
+			o.append({"cost": "", "eff": "@station", "text": say, "zone": "bf"})
 			continue
 		m = Combat.rx("^((?:basic )?[a-z]* ?[a-z]*?)cycling(?: |—)((?:\\{[^}]+\\})+|pay [^.]*)").search(l)
 		if m:
@@ -163,7 +177,24 @@ const SPEC := [
 	["marked", "(?:return|put) the chosen cards (?:to|onto) the battlefield(?: tapped)?", "las elegidas entran en la mesa"],
 	["gytop", "put target card from a graveyard on top of its owner's library", "pones una carta de cualquier cementerio encima de la biblioteca de su dueño"],
 	["gybot", "(?:up to one )?target player puts all the cards from their graveyard on the bottom of their library(?: in a random order)?", "el jugador que elijas devuelve su cementerio al fondo de su biblioteca"],
-	["exlast", "exile that card from your graveyard", "esa carta se exilia"]]
+	["exlast", "exile that card from your graveyard", "esa carta se exilia"],
+	["fog", "prevent all combat damage that would be dealt this turn", "este turno no hay daño de combate"],
+	["retarget", "(?:you may )?(?:choose new targets for|change the targets? of) target (?:instant or sorcery )?(?:spell or ability|spell)(?: with a single target)?", "te quedas con ese hechizo y eliges tú los objetivos"],
+	["win", "you win the game", "ganas la partida"],
+	["youlose", "you lose the game", "pierdes la partida"],
+	["foelose", "(?:target opponent|target player|that player) loses the game", "ese jugador pierde la partida"],
+	["regen", "regenerate (?:~|it|enchanted creature|equipped creature)", "la próxima vez que fuera a morir este turno, se gira y sobrevive"],
+	["regent", "regenerate (?:another )?target [^.,]+", "la que elijas sobrevive la próxima vez que fuera a morir este turno"],
+	["venture", "venture into the dungeon", "avanzas una sala en la mazmorra"],
+	["initiative", "(?:you )?take the initiative", "coges la iniciativa y te adentras en la Undercity"],
+	["manifest", "manifest (?:dread|the top card of your library)|cloak the top card of your library", "pones la carta de arriba boca abajo como 2/2"],
+	["shufgy", "shuffle your graveyard into your library", "barajas tu cementerio en la biblioteca"],
+	["peektop", "look at the top card of target player's library", "miras la de arriba de la biblioteca de quien elijas"],
+	["frozen", "(?:it|that creature|that permanent|those creatures|they) (?:doesn't|don't) untap during (?:its|their) controller's next untap step", "no se endereza en su próximo turno"],
+	["fbone", "target instant or sorcery card in your graveyard gains flashback until end of turn\\. the flashback cost is equal to its mana cost", "este turno puedes lanzar esa carta desde el cementerio por su coste"],
+	["fball", "each instant and sorcery card in your graveyard gains flashback until end of turn\\. the flashback cost is equal to its mana cost", "este turno puedes lanzar instantáneos y conjuros desde el cementerio"],
+	["urza", "~ gains (?:with )?['\"“]?[^.]*create a 0/0 colorless construct.*", "gana la habilidad de crear constructos"],
+	["level", "@level", "sube un nivel"], ["station", "@station", "giras otra criatura tuya y pones tantos contadores de carga como su fuerza"], ["constr", "create a construct", "creas un Constructo 0/0 que recibe +1/+1 por cada artefacto tuyo"], ["evolve", "@evolve", "si es más fuerte o resistente que esta, contador +1/+1"], ["dethrone", "@dethrone", "si ataca a quien más vidas tiene, contador +1/+1"], ["training", "@training", "si ataca con otra más fuerte, contador +1/+1"], ["melee", "@melee", "+1/+1 por cada rival al que ataques"], ["hideaway", "@hideaway", "miras las de arriba y exilias una boca abajo"], ["exalted", "@exalted", "si ataca sola, +1/+1"], ["speed", "@speed", "tu velocidad sube 1, una vez por turno, hasta 4"]]
 const WHEN := "the next end step|your next end step|the next turn's upkeep|the next upkeep|your next upkeep|your next (?:first |precombat )?main phase|the next main phase"
 static var delays: Array = []   # [cuándo, efecto]
 
@@ -176,6 +207,16 @@ static func _delay(when: String, eff: String) -> String:
 	return "@later%d" % i
 
 static func _special(eff: String) -> String:
+	# "A. B en vez de eso si...": se queda la que toca ahora
+	var alt := Combat.rx("^(.+?)\\. (?:[a-z ]+ — )?([^.]+?) instead if ([^.]+)\\.?$").search(eff)
+	if alt:
+		var c = Watch.known(alt.get_string(3))
+		if c != null:
+			eff = alt.get_string(2) if c else alt.get_string(1)
+	# "revela cartas hasta que..., pone esa carta...": todo es del mismo jugador
+	var lk := Combat.rx(WHOSE + " ((?:reveals|exiles) cards from the top of their library until they (?:reveal|exile) an? [^.]+)\\. ([^.]+)(?:\\. ((?:they|that player|the player|then)[^.]+))?").search(eff)
+	if lk and not lk.get_string(0).contains("¶"):
+		eff = eff.replace(lk.get_string(0), lk.get_string(0).replace(". ", "¶ "))
 	for s in SPEC:
 		eff = Combat.rx(s[1]).sub(eff, "@" + s[0], true)
 	for z in 4:
@@ -213,6 +254,7 @@ static func plan(eff: String) -> Dictionary:
 	var ty := "(?:nonland |noncreature |nonbasic |basic )?(?:artifacts?|creatures?|enchantments?|lands?|planeswalkers?|battles?|instants?|sorcer(?:y|ies)|equipment|vehicles?|permanents?)"
 	eff = Combat.rx("\\b(" + ty + "),? (?:and/or|or|and) (?=" + ty + "\\b)").sub(eff, "$1 or ", true) if eff.contains("and/or") else eff
 	for z in 4:
+		eff = Combat.rx("\\b(" + ty + ")((?:, (?:" + ty + "))+), and (" + ty + ")\\b").sub(eff, "$1$2, or $3")
 		eff = Combat.rx("\\b(" + ty + "), (?:or )?(?=(?:or )?" + ty + "\\b)").sub(eff, "$1 or ")
 	eff = eff.replace(" or or ", " or ")
 	# "that player draws two cards and loses 2 life": el segundo verbo es del mismo
@@ -241,7 +283,9 @@ static func plan(eff: String) -> Dictionary:
 	eff = Combat.rx("\\b(on|sacrifice|return|untap|tap) (him|her)\\b").sub(eff, "$1 ~", true).replace(" and lose ", " and you lose ").replace("they lose ", "that player loses ").replace("they discard ", "that player discards ")
 	var all: Array = []
 	for r in [
-		["dly", "@later(\\d+)"], ["spec", "@([a-z]+)"],
+		["earthb", "earthbend (\\d+|x)"],
+		["addty", "((?:another |up to one )?target [^.,]*?|~|it|that creature|that permanent) becomes an? ([a-z ]+?) in addition to its other (?:creature )?types( until end of turn)?"],
+		["ignite", "target creature you control deals damage equal to its power to each other creature( and each opponent)?"], ["dly", "@later(\\d+)"], ["spec", "@([a-z]+)"],
 		["cost", "(?:you may )?pay (\\{[^ .,]*\\}|\\d+ life|x life)"],
 		["own", "return (an?|two) ([a-z ]*?)(?: you control)? to (?:its|their) owner's hand"],
 		["connive", "(?:~|it|that creature|target creature you control) connives?"],
@@ -325,6 +369,8 @@ static func second(t: String) -> String:
 		t = t.replace(m.get_string(0), {"searches": "search", "scries": "scry"}.get(w, w.trim_suffix("s")))
 	for q in [["their", "your"], ["they control", "you control"], ["they own", "you own"], ["they", "you"], ["that player", "you"]]:
 		t = Combat.rx("\\b" + q[0] + "\\b").sub(t, q[1], true)
+	t = t.replace("¶", ".").replace("you puts", "you put").replace("the player", "you").replace("you may cast that card without paying its mana cost", "cast that card without paying its mana cost")
+	t = Combat.rx("\\. (?:then )?you (put|shuffle|cast|exile)").sub(t, ". $1", true)
 	return t.replace(" of your choice", "").strip_edges()
 
 # ---------------------------------------------------------------- preguntar
@@ -556,6 +602,8 @@ func _who(w: String) -> Array:
 
 ## Pide algo a otro jugador: la IA lo cumple sola; a una persona le sale el aviso.
 func _send(p: String, d: Dictionary) -> void:
+	if d.get("dmg", false):
+		d = d.merged({"n": -Extra.boost(Game.pid, p, -int(d.n), src, false)}, true)
 	if p == Game.pid:
 		Game.obey(d)
 	elif Game.is_bot(p):
@@ -1537,7 +1585,29 @@ func _zap(m: PackedStringArray) -> void:
 		else:
 			_send(x[0], {"act": act, "u": [x[1].u]})
 
+var _plus := false
 func _token(what: String, n: int) -> void:
+	if not _plus:
+		var kinds := ["treasure", "food", "clue"]
+		var said := Extra.said()
+		if said.contains("would create a clue, food, or treasure token, instead create one of each") and kinds.any(func(k): return what.contains(k)):
+			_plus = true
+			var all: Array = []
+			for k in kinds:
+				await _token(k, n)
+				all.append_array(fresh)
+			fresh = all
+			_plus = false
+			return
+		var ad := Combat.rx("those tokens plus (an additional|that many) ([^.]*?) tokens? are created instead").search(said)
+		if ad:
+			_plus = true
+			await _token(what, n)
+			var had: Array = fresh.duplicate()
+			await _token(ad.get_string(2), n if ad.get_string(1) == "that many" else 1)
+			fresh = had + fresh
+			_plus = false
+			return
 	var tapped := what.contains("tapped")
 	var had: Array = Game.me.zones.bf.map(func(c): return c.u)
 	var done := false
@@ -1575,6 +1645,36 @@ func _rule(k: String, m: PackedStringArray) -> bool:
 			_wait_for(delays[int(m[1])])
 		"spec":
 			await _spec(m[1])
+		"addty":
+			var tgt: Array = []
+			if m[1].contains("target"):
+				tgt = await _one(m[1], "¿Cuál?")
+				last = tgt
+			elif m[1] == "~":
+				tgt = _me().map(func(u): return [Game.pid, Game.find(u)[2]])
+			else:
+				tgt = last
+			for x in tgt:
+				if x[0] == Game.pid:
+					Game.edit([x[1].u], func(c): c["aty"] = m[2].capitalize())
+				else:
+					_send(x[0], {"act": "aty", "u": [x[1].u], "ty": m[2].capitalize()})
+		"ignite":
+			var who := await _one("target creature you control", "¿Cuál hace el daño?")
+			var pw := maxi(0, Combat.pt(who[0][1]).x) if who.size() > 0 else 0
+			for p in Game.players() if pw > 0 else []:
+				_send(p, {"act": "burnall", "n": pw, "but": who[0][1].u})
+				if m[1] != "" and p != Game.pid:
+					_send(p, {"act": "life", "n": -pw, "dmg": true})
+		"earthb":
+			var l := await cards("¿Qué tierra?", Game.me.zones.bf.filter(func(c): return Watch._types(c).contains("Land")).map(func(c): return [Game.pid, c]))
+			if l.size() > 0:
+				var n := await _amount(m[1])
+				Game.edit([l[0][1].u], func(c):
+					c["bp"] = [0, 0]
+					c["gt"] = "When this land dies, return it to the battlefield tapped under your control.")
+				Game.counter([l[0][1].u], "+1/+1", n)
+				Game.grant([l[0][1].u], 0, 0, ["haste"], false)
 		"millx":
 			var n := await _worth(m[2], "¿Cuántas cartas? %s" % m[2])
 			for q in await _who(m[1]):
@@ -1784,6 +1884,118 @@ func _spec(k: String) -> void:
 			var u: Array = marked.map(func(x): return x[1].u).filter(func(x): return not Game.find(x).is_empty() and Game.find(x)[0] == "gy")
 			if u.size() > 0:
 				Game.move(u, "bf", {"put": true, "tapped": true})
+		"fog":
+			for p in Game.players():
+				_send(p, {"act": "fog"})
+			Game.say("%s: este turno no hay daño de combate." % Game.tag(src))
+		"retarget":
+			var l: Array = Game.stack_all().filter(func(e): return e.u != src.get("u", "") and str(e.get("kind", "")) == "").map(func(e): return [e.p, e])
+			var got := await cards("¿A qué hechizo le cambias el objetivo?", l)
+			if got.is_empty():
+				return
+			var it: Dictionary = got[0][1]
+			var ef := spell(it)
+			if not ef.contains("target"):
+				t.show_toast("Ese hechizo no tiene objetivos")
+				return
+			if got[0][0] != Game.pid:
+				_send(got[0][0], {"act": "counter", "id": it.id, "u": []})
+			else:
+				Game.countered[it.id] = true
+				Game.unstack(it.id)
+			Game.say("cambia los objetivos de %s." % Game.tag(it))
+			var keep := src
+			await run(it, ef)
+			src = keep
+		"win":
+			if await t.ask_yes("¿Ganas la partida?", Lang.x("%s dice que ganas. Los demás la pierden.") % Cards.display_name(src.get("s", ""), src.get("n", "")), "Sí, gano", "Aún no"):
+				Game.say("gana la partida con %s." % Game.tag(src))
+				for p in t._opponents():
+					_send(p, {"act": "lose"})
+		"youlose":
+			if await t.ask_yes("¿Pierdes la partida?", Lang.x("Lo dice %s.") % Cards.display_name(src.get("s", ""), src.get("n", "")), "Sí, pierdo", "No"):
+				Game.concede()
+		"foelose":
+			for p in await _who("target opponent"):
+				_send(p, {"act": "lose"})
+		"regen", "regent":
+			var u: Array = _me() if k == "regen" and not src.has("a") else ([src.a] if k == "regen" else [])
+			if k == "regent":
+				u = (await _one("target creature you control", "¿A cuál proteges?")).map(func(x): return x[1].u)
+			var key := Game._turn_key()
+			Game.edit(u, func(c): c["rg"] = key, "%s se regenerará si fuera a morir este turno.")
+		"venture":
+			await _venture("")
+		"initiative":
+			Game.set_me({"ini": true})
+			Game.say("tiene la iniciativa.")
+			await _venture("Undercity")
+		"manifest":
+			Game.top_to(1, "bf", true)
+		"shufgy":
+			Game.move(Game.me.zones.gy.map(func(c): return c.u), "lib", {"quiet": true})
+			Game.shuffle_library()
+		"peektop":
+			for p in await _who("target player"):
+				_send(p, {"act": "showtop", "who": Game.pid})
+		"frozen":
+			for x in last:
+				_send(x[0], {"act": "nu1", "u": [x[1].u]})
+		"fbone":
+			var l: Array = Game.me.zones.gy.filter(func(c): return Combat.rx("Instant|Sorcery").search(Watch._types(c)) != null).map(func(c): return [Game.pid, c])
+			for x in await cards("¿Cuál gana retrospectiva?", l):
+				Game.set_me({"fbk": [Game._turn_key(), x[1].u]})
+				t.show_toast("Clic derecho en ella, en tu cementerio, para lanzarla")
+		"fball":
+			Game.set_me({"fbk": [Game._turn_key(), "all"]})
+			t.show_toast("Este turno puedes lanzarlos desde el cementerio con clic derecho")
+		"urza":
+			Game.edit(_me(), func(c): c["ga"] = "{2}, {T}: Create a construct.")
+		"level":
+			var f := Game.find(src.u)
+			if not f.is_empty():
+				Game.counter([src.u], "nivel", 1 if f[2].get("c", {}).has("nivel") else 2)
+		"constr":
+			await Game.add_token("", "Constructo", _more_of("token", 1), {"n": "Constructo", "type": "Token Artifact Creature Construct", "text": "This creature gets +1/+1 for each artifact you control.", "p": "0", "t": "0"})
+		"station":
+			var l: Array = Game.me.zones.bf.filter(func(c): return Game.is_creature(c) and not c.t and c.u != src.u).map(func(c): return [Game.pid, c])
+			for x in await cards("¿Cuál giras?", l):
+				Game.edit([x[1].u], func(c): c.t = true)
+				Game.counter([src.u], "carga", maxi(0, Combat.pt(x[1]).x))
+		"evolve":
+			var f := Game.find(born)
+			if not f.is_empty() and _me().size() > 0 and (Combat.pt(f[2]).x > Combat.pt(Game.find(src.u)[2]).x or Combat.pt(f[2]).y > Combat.pt(Game.find(src.u)[2]).y):
+				Game.counter(_me(), "+1/+1", _more_of("+1/+1", 1))
+		"dethrone":
+			var at := str(Game.find(src.u)[2].get("atk", "")) if _me().size() > 0 else ""
+			if at != "" and Game.players().all(func(p): return int(Game.state(p).get("life", 0)) <= int(Game.state(at).get("life", 0))):
+				Game.counter(_me(), "+1/+1", _more_of("+1/+1", 1))
+		"training":
+			if _me().size() > 0 and Game.me.zones.bf.any(func(c): return c.has("atk") and c.u != src.u and Combat.pt(c).x > Combat.pt(Game.find(src.u)[2]).x):
+				Game.counter(_me(), "+1/+1", _more_of("+1/+1", 1))
+		"melee":
+			var hit := {}
+			for c in Game.me.zones.bf:
+				if c.has("atk"):
+					hit[c.atk] = true
+			Game.grant(_me(), hit.size(), hit.size(), [], true)
+		"exalted":
+			var al: Array = Game.me.zones.bf.filter(func(c): return c.has("atk"))
+			if al.size() == 1:
+				Game.grant([al[0].u], 1, 1, [], true)
+		"hideaway":
+			var hn := Combat.rx("hideaway (\\d+)").search(Combat.text(src))
+			var l: Array = Game.me.zones.lib.slice(0, int(hn.get_string(1)) if hn else 4)
+			var got := await cards("¿Cuál guardas boca abajo?", l.map(func(c): return [Game.pid, c]))
+			if got.size() > 0:
+				Game.move([got[0][1].u], "ex", {"fd": true, "quiet": true})
+			var low: Array = l.map(func(c): return c.u).filter(func(u): return got.is_empty() or u != got[0][1].u)
+			low.shuffle()
+			Game.move(low, "lib", {"bottom": true, "quiet": true})
+		"speed":
+			if Game.table.active == Game.pid and Game.me.get("spk", "") != Game._turn_key() and int(Game.me.get("speed", 1)) < 4:
+				Game.set_me({"spk": Game._turn_key(), "speed": int(Game.me.get("speed", 1)) + 1})
+				Game.say("acelera: velocidad %d." % int(Game.me.speed))
 		"gytop":
 			var l: Array = []
 			for p in Game.players():
@@ -1797,6 +2009,36 @@ func _spec(k: String) -> void:
 		"exlast":
 			if Game.me.zones.gy.size() > 0:
 				Game.move([Game.me.zones.gy[-1].u], "ex")
+
+## Avanza una sala. Si no hay mazmorra empezada, se elige.
+func _venture(which: String) -> void:
+	var d: Dictionary = Game.me.get("dun", {})
+	if d.is_empty() or Extra.DUNGEONS[d.n][int(d.i)][2].is_empty():
+		var n := which
+		if n == "":
+			n = await _ask_one("¿En qué mazmorra entras?", ["Lost Mine of Phandelver", "Tomb of Annihilation", "Dungeon of the Mad Mage"], false)
+		if n == "":
+			return
+		d = {"n": n, "i": 0}
+	else:
+		var nx: Array = Extra.DUNGEONS[d.n][int(d.i)][2]
+		var to: int = nx[0]
+		if nx.size() > 1:
+			var pick := await _ask_one("¿A qué sala vas?", nx.map(func(i): return Extra.DUNGEONS[d.n][i][0]), false)
+			for i in nx:
+				if Extra.DUNGEONS[d.n][i][0] == pick:
+					to = i
+		d = {"n": d.n, "i": to}
+	Game.set_me({"dun": d})
+	var room: Array = Extra.DUNGEONS[d.n][int(d.i)]
+	Game.say("entra en %s (%s)." % [room[0], d.n])
+	var keep := [cur, xtext, xval, did, src]
+	await run({"s": "", "n": room[0], "u": ""}, room[1])
+	src = keep[4]
+	cur = keep[0]
+	xtext = keep[1]
+	xval = keep[2]
+	did = keep[3]
 
 func _word(title: String) -> String:
 	var v := UI.dialog(t, title, 520, false)

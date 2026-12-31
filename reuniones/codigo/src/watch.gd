@@ -26,7 +26,14 @@ const COLORS := {"white": "W", "blue": "U", "black": "B", "red": "R", "green": "
 ## Palabras clave que son triggers aunque la carta no lo escriba.
 const KEYWORDS := {
 	"prowess": "Whenever you cast a noncreature spell, ~ gets +1/+1 until end of turn.",
-	"annihilator": "Whenever ~ attacks, defending player sacrifices permanents.",
+	"annihilator": "Whenever ~ attacks, defending player sacrifices # permanents.",
+	"evolve": "Whenever another creature you control enters, @evolve.",
+	"dethrone": "Whenever ~ attacks, @dethrone.",
+	"training": "Whenever ~ attacks, @training.",
+	"melee": "Whenever ~ attacks, @melee.",
+	"hideaway": "When ~ enters, @hideaway.",
+	"exalted": "Whenever ~ attacks, @exalted.",
+	"start your engines": "Whenever an opponent loses life, @speed.",
 	"afterlife": "When ~ dies, create a token.",
 	"persist": "When ~ dies, return it to the battlefield.",
 	"undying": "When ~ dies, return it to the battlefield.",
@@ -92,6 +99,8 @@ func done(p: Dictionary) -> void:
 
 func text_of(p: Dictionary) -> String:
 	if p.u == MONARCH:
+		if int(p.i) == 1:
+			return "Tienes la iniciativa: avanzas una sala en la mazmorra."
 		return "El monarca roba una carta en su paso final."
 	var f := Game.find(p.u)
 	if f.is_empty():
@@ -106,11 +115,22 @@ func text_of(p: Dictionary) -> String:
 
 # ---------------------------------------------------------------- leer la carta
 
+func _who_has(c: Dictionary) -> String:
+	var f := Game.find_any(str(c.get("u", "")))
+	return Game.pid if f.is_empty() else f[0]
+
 func triggers(c: Dictionary) -> Array:
 	if c.get("fd", false) or c.get("s", "") == "" and not c.has("x"):
 		return []
 	if Aura.blank(c):
 		return []
+	if c.has("u") and not c.has("_q") and not c.has("_gp") and not c.has("_gt"):
+		var given := Extra.quotes(c, Game.pid if Game.me.zones.bf.has(c) else _who_has(c))
+		if given.size() > 0:
+			var more: Array = triggers(c.merged({"_q": true})).duplicate()
+			for z in given.size():
+				more.append_array(parse(str(given[z]), str(c.n)).map(func(q): return q.merged({"i": 300 + z * 10 + q.i}, true)))
+			return more
 	if c.has("gp") and not c.has("_gp"):
 		return triggers(c.merged({"_gp": true})) + parse(str(c.gp), str(c.n)).map(func(q): return q.merged({"i": 200 + q.i}, true))
 	if c.has("gt") and not c.has("_gt"):
@@ -146,7 +166,8 @@ static func parse(oracle: String, card_name: String) -> Array:
 		var l := quote.sub(paren.sub(raw, "", true), "", true).strip_edges()
 		for kw in KEYWORDS:
 			if RegEx.create_from_string("(?i)(^|, )%s\\b[^.]{0,14}(,|$)" % kw).search(l):
-				l = KEYWORDS[kw]
+				var many := RegEx.create_from_string("(?i)%s (\\d+)" % kw).search(l)
+				l = KEYWORDS[kw].replace("#", many.get_string(1) if many else "a")
 				break
 		l = l.replace(card_name, "~")
 		var first := card_name.split(" ")[0]
@@ -273,6 +294,8 @@ static func _filter(c: String, raw: String) -> Dictionary:
 	f["none"] = c.contains("colorless")
 	f["historic"] = c.contains("historic")
 	f["legend"] = RegEx.create_from_string("(?<!non)legendary").search(c) != null
+	var kw := RegEx.create_from_string(" with (flying|trample|haste|deathtouch|lifelink|menace|vigilance|reach|first strike|double strike|defender|toxic|infect)").search(c)
+	f["kw"] = kw.get_string(1) if kw else ""
 	f["mvmin"] = -1
 	var mm := RegEx.create_from_string("mana value (\\d+) or greater").search(c)
 	if mm:
@@ -336,7 +359,7 @@ static func condition(c: String, raw: String) -> Array:
 		return [{"e": "fromgy", "who": "me", "f": _filter(c, raw)}]
 	if c.contains("becomes tapped") or c.contains("become tapped"):
 		return [{"e": "tapped", "who": "me", "self": c.begins_with("~ becomes"), "f": _filter(c, raw)}]
-	if c.contains(" with flying") or c.contains("second ") or c.contains("third ") or c.contains("without being") or c.contains("from your graveyard") or c.contains("from anywhere other") or c.contains("for the first time each turn") and not c.contains("attack"):
+	if c.contains("second ") or c.contains("third ") or c.contains("without being") or c.contains("from your graveyard") or c.contains("from anywhere other") or c.contains("for the first time each turn") and not c.contains("attack"):
 		return []
 	var self_s := RegEx.create_from_string("^(~|.*\\bor ~|~ or another .*)").search(c) != null
 	var others := not c.begins_with("~") or c.begins_with("~ or another") or c.begins_with("~ and ")
@@ -401,7 +424,7 @@ func _types(c: Dictionary) -> String:
 	if c.get("fd", false):
 		return "Creature"
 	var t: String = Cards.db.get(c.s, {}).get("type", "")
-	return Lands.typed(c, t.split("//")[mini(int(c.get("f", 0)), t.split("//").size() - 1)])
+	return Lands.typed(c, t.split("//")[mini(int(c.get("f", 0)), t.split("//").size() - 1)]) + Extra.types(c)
 
 func _fits(f: Dictionary, c: Dictionary, who: String, src: Dictionary) -> bool:
 	if f.other and c.u == src.u:
@@ -419,6 +442,8 @@ func _fits(f: Dictionary, c: Dictionary, who: String, src: Dictionary) -> bool:
 	if f.cols.size() > 0 and not f.cols.any(func(x): return x in _colors(c)):
 		return false
 	if f.multi and _colors(c).size() < 2 or f.none and _colors(c).size() > 0:
+		return false
+	if f.get("kw", "") != "" and not Combat.has(c, f.kw):
 		return false
 	if f.historic and not (t.contains("artifact") or t.contains("legendary") or t.contains("saga")) or f.legend and not t.contains("legendary"):
 		return false
@@ -492,6 +517,15 @@ func known(c: String) -> Variant:
 		return int(Game.me.life) >= n if m.get_string(2) == "more" else int(Game.me.life) <= n
 	if c.contains("opponent controls more lands than you"):
 		return Game.others.keys().any(func(p): return _count("lands", p) > _count("lands"))
+	if c.begins_with("you have the city's blessing"):
+		return Extra.blessed()
+	if c.contains("you have max speed"):
+		return int(Game.me.get("speed", 0)) >= 4
+	if c.contains("you have the initiative"):
+		return Game.me.get("ini", false)
+	m = RegEx.create_from_string("^(?:there are )?(\\w+) or more cards (?:are )?in your graveyard").search(c)
+	if m and NUM.has(m.get_string(1)):
+		return Game.me.zones.gy.size() >= NUM[m.get_string(1)]
 	if c.begins_with("you gained life this turn"):
 		return counts.get("gained", 0) > 0
 	if c.begins_with("a creature died this turn"):
@@ -843,6 +877,8 @@ func _through(a: int, b: int, who: String) -> void:
 	for ph in range(a, b + 1):
 		if ph > 6:
 			return
+		if who == Game.pid and ph == 1 and Game.me.get("ini", false):
+			_add({"u": MONARCH}, {"i": 1, "kinds": ["other"], "need": 1, "once": false}, who, "phase")
 		if who == Game.pid and ph == 6 and Game.me.monarch:
 			_add({"u": MONARCH}, {"i": 0, "kinds": ["draw"], "need": 1, "once": false}, who, "phase")
 		if who == Game.pid and ph == 3:

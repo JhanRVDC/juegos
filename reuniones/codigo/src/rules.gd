@@ -99,6 +99,9 @@ static func toll(g, p: String) -> int:
 static func stuck(g, c: Dictionary) -> bool:
 	if c.get("nu", false):
 		return true
+	if c.has("nu1"):
+		c.erase("nu1")
+		return true
 	var t := Combat.text(c)
 	if t.contains("untap during your untap step") and Combat.rx("(?:this [a-z]+|~|" + Combat.rx("[^a-z0-9 ,']").sub(str(c.get("n", "~~")).to_lower().get_slice(",", 0), ".", true) + ") doesn't untap during your untap step").search(t):
 		return true
@@ -165,7 +168,15 @@ static func ways(c: Dictionary, from: String) -> Array:
 			if more.begins_with("and/or"):
 				more = ""
 			o.append({"k": k, "label": PLUS[k], "cost": null, "extra": m.get_string(1).to_upper(), "do": more})
+	if from in ["gy", "lib"]:
+		var ok = Extra.lets(c, from)
+		if ok != null:
+			o.append({"k": "gyc", "label": "Desde el cementerio" if from == "gy" else "Desde arriba de la biblioteca", "cost": "" if str(ok) == "life" else null, "extra": "", "do": ("pay %d life" % int(Cards.db.get(str(c.get("s", "")), {}).get("cmc", 0))) if str(ok) == "life" else str(ok)})
 	if from == "gy":
+		var fb: Array = Game.me.get("fbk", [])
+		var fast: bool = Combat.rx("Instant|Sorcery").search(str(Cards.db.get(str(c.get("s", "")), {}).get("type", ""))) != null
+		if fb.size() == 2 and fb[0] == Game._turn_key() and fast and (fb[1] == "all" or fb[1] == c.get("u", "")):
+			o.append({"k": "flashback", "label": ALT.flashback, "cost": null, "extra": "", "do": ""})
 		var m := Combat.rx("(?:^|\\n)escape—((?:\\{[^}]+\\})+), (exile [^\\n.]*)").search(t)
 		if m:
 			o.append({"k": "escape", "label": "Escapar", "cost": m.get_string(1).to_upper(), "extra": "", "do": m.get_string(2)})
@@ -221,6 +232,8 @@ static func _quick(a: Dictionary, t: String) -> bool:
 
 ## Protección hasta mi próximo turno: el daño no me llega.
 static func safe(g) -> bool:
+	if g == Game and Combat.rx("prevent all damage that would be dealt to you(?:\\.|\\n|$)").search(Extra.said()):
+		return true
 	if not g.me.has("safe"):
 		return false
 	if g.table.active == g.pid and int(g.table.turn) > int(g.me.safe):

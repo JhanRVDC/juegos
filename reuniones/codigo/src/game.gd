@@ -246,6 +246,8 @@ func obey(e: Dictionary) -> void:
 	match str(e.get("act", "")):
 		"gy", "ex", "hand", "lib":
 			var l: Array = mine.call(e.u)
+			if e.act == "gy" and self == Game:
+				l = Extra.spared(l)
 			if l.size() > 0:
 				move(l, e.act)
 		"counter":
@@ -285,6 +287,24 @@ func obey(e: Dictionary) -> void:
 					low.shuffle()
 					me.zones.lib = me.zones.lib.filter(func(c): return not u.has(c.u)) + low
 					_commit()
+		"aty":
+			edit(mine.call(e.u), func(c): c["aty"] = str(e.ty))
+		"burnall":
+			var dead: Array = me.zones.bf.filter(func(c): return is_creature(c) and c.u != e.but and Combat.pt(c).y <= int(e.n) and not Combat.has(c, "indestructible")).map(func(c): return c.u)
+			if self == Game:
+				dead = Extra.spared(dead)
+			if dead.size() > 0:
+				move(dead, "gy")
+		"fog":
+			me["fog"] = _turn_key()
+			_commit()
+		"lose":
+			concede()
+		"showtop":
+			if me.zones.lib.size() > 0:
+				reveal([me.zones.lib[0]], "Arriba de la biblioteca de %s" % pname(pid), str(e.who))
+		"nu1":
+			edit(mine.call(e.u), func(c): c["nu1"] = true, "%s no se endereza en su próximo turno.")
 		"poison":
 			stat("poison", int(e.n))
 		"show":
@@ -326,6 +346,10 @@ func obey(e: Dictionary) -> void:
 			if e.get("dmg", false) and int(e.n) < 0 and Rules.safe(self):
 				say("no recibe daño.")
 				return
+			if int(e.n) > 0 and self == Game:
+				e = e.merged({"n": Extra.gains(int(e.n))}, true)
+			if int(e.n) < 0:
+				e = e.merged({"n": -Extra.loses(self, -int(e.n))}, true)
 			set_life(int(me.life) + int(e.n))
 		"cmd":
 			commander_damage(str(e.u), int(e.n))
@@ -795,11 +819,12 @@ func _table_moved() -> void:
 	var k := _turn_key()
 	if table.on and k != _last_turn:
 		_last_turn = k
-		if me.zones.bf.any(func(c): return c.has("tp") or c.has("tk") or c.has("bt") or c.has("gt")):
+		if me.zones.bf.any(func(c): return c.has("tp") or c.has("tk") or c.has("bt") or c.has("gt") or c.has("aty")):
 			for c in me.zones.bf:
 				c.erase("tp")
 				c.erase("bt")
 				c.erase("gt")
+				c.erase("aty")
 				c.erase("tk")
 			_commit()
 		if table.active == pid and me.gid == table.gid and int(table.turn) > 0:
@@ -937,7 +962,7 @@ func _deal() -> void:
 		"zones": {"lib": [], "hand": [], "bf": [], "gy": [], "ex": [], "cmd": []}}, true)
 	me.merge(keep, true)
 	me["cmds"] = []
-	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "easy", "xt", "xc", "ph", "dly", "safe", "ring", "nomax", "ban", "sure", "cs"]:
+	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "easy", "xt", "xc", "ph", "dly", "safe", "fog", "cb", "speed", "spk", "dr", "gyo", "ini", "dun", "fbk", "ring", "nomax", "ban", "sure", "cs"]:
 		me.erase(k)
 	for c in deck.cards:
 		for i in int(c.q):
@@ -1036,6 +1061,13 @@ func default_row(c: Dictionary) -> int:
 	return 2 if en.contains("Land") else 1
 
 func is_creature(c: Dictionary) -> bool:
+	if c.has("u") and not c.get("fd", false) and Cards.db.get(str(c.get("s", "")), {}).get("type", "").contains("God"):
+		var dv := Combat.rx("as long as your devotion to ([a-z ]+?) is less than (\\w+), [^.]*isn't a creature").search(Combat.text(c))
+		if dv:
+			var who := find_any(c.u)
+			var v := More.value("your devotion to " + dv.get_string(1), c, who[0] if not who.is_empty() else pid)
+			if v >= 0 and v < int(Watch.NUM.get(dv.get_string(2), 5)):
+				return false
 	if c.has("bp") or c.has("bt") or c.has("u") and Aura.becomes(c).has("creature"):
 		return true
 	return default_row({"s": c.s, "f": c.get("f", 0), "fd": c.get("fd", false)}.merged({"x": c.x} if c.has("x") else {})) == 0
@@ -1195,6 +1227,13 @@ func _enter(k: Dictionary, src: String, slow: Array, asks: Array) -> void:
 	if cp:
 		asks.append([k.u, {"copy": cp.get_string(1)}])
 	var ins := Combat.rx("if (?:~|this [a-z]+|[^.,\\n]{1,40}) would enter, (?:you may )?(discard|sacrifice) (an?|two) ([a-z ]*?)(?: cards?)? instead").search(Combat.text(k))
+	var opt := Combat.rx("(?m)^as [^\\n]*enters, choose ((?!a |an |two |any |another)[a-z][a-z' ]+(?:, [a-z][a-z' ]+)*,? or [a-z][a-z' ]+)").search(Combat.text(k))
+	if opt:
+		asks.append([k.u, {"opts": Array(opt.get_string(1).replace(", or ", ",").replace(" or ", ",").replace(", ", ",").split(","))}])
+	elif Combat.rx("(?m)^as [^\\n]*enters, choose a (?:card|permanent) type").search(Combat.text(k)):
+		asks.append([k.u, {"opts": ["creature", "artifact", "enchantment", "land", "instant", "sorcery", "planeswalker"]}])
+	if Combat.own(k, "riot") or is_creature(k) and not k.get("k", false) and Extra.said().contains("creatures you control have riot"):
+		asks.append([k.u, {"riot": true}])
 	if ins:
 		asks.append([k.u, {"instead": [ins.get_string(1), 2 if ins.get_string(2) == "two" else 1, ins.get_string(3).strip_edges()]}])
 	if Combat.rx("enters, choose a color(?!,)").search(Combat.text(k)):
@@ -1215,6 +1254,15 @@ func _enter(k: Dictionary, src: String, slow: Array, asks: Array) -> void:
 
 ## o: index, row, tapped, bottom, fd, quiet
 func move(uids: Array, zone: String, o := {}) -> void:
+	if zone == "gy" and self == Game and me.get("mode", "") != "manual" and Extra.to_exile(self):
+		var toks: Array = uids.filter(func(u): return not find(u).is_empty() and find(u)[2].get("k", false))
+		var rest: Array = uids.filter(func(u): return not toks.has(u))
+		if rest.size() > 0:
+			say("lo que iba al cementerio se exilia.")
+			move(rest, "ex", o)
+		if toks.is_empty():
+			return
+		uids = toks
 	mark()
 	var slow: Array = []   # las que entran giradas por su texto
 	var asks: Array = []
@@ -1520,12 +1568,27 @@ func _insert(a: Array, c: Dictionary, idx: int, row: int) -> void:
 func draw_cards(n: int) -> void:
 	mark()
 	var got := 0
+	if table.on and me.get("mode", "") != "manual":
+		var d: Array = Extra.draws(self, n)
+		if d[0] != n:
+			say("robaría %d y roba %d." % [n, d[0]])
+		n = d[0]
+		var kd := _turn_key()
+		me["dr"] = [kd, (int(me.dr[1]) if me.get("dr", ["", 0])[0] == kd else 0) + n]
+		for p in d[1]:
+			tell(p, {"act": "draw", "n": d[1][p]}, "ask")
 	for i in n:
 		if me.zones.lib.is_empty():
 			break
 		me.zones.hand.append(me.zones.lib.pop_front())
 		got += 1
 	_commit()
+	if got < n and self == Game and me.mode != "manual" and in_game():
+		if Combat.rx("while your library has no cards in it, you win the game instead").search(Extra.said()):
+			notice.emit("Robas sin biblioteca: ganas la partida")
+			say("gana la partida: roba sin cartas en la biblioteca.")
+		else:
+			notice.emit("No te quedan cartas que robar: pierdes la partida")
 	if got > 0:
 		say("roba una carta." if got == 1 else "roba %d cartas." % got)
 		sig({"e": "draw", "n": got})

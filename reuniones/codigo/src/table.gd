@@ -687,7 +687,7 @@ func card_double(v: CardView) -> void:
 ## Deja elegir entre las formas de lanzarla: normal, con estímulo, sobrecarga, desde el cementerio...
 func _way(c: Dictionary, from: String) -> Dictionary:
 	var l := Rules.ways(c, from)
-	if from == "gy" and l.size() == 1:
+	if from in ["gy", "lib"] and l.size() == 1:
 		return l[0]
 	if l.is_empty() or l.size() < 2:
 		return {"k": "", "cost": null, "extra": "", "do": ""}
@@ -747,7 +747,7 @@ func play(uids: Array, effect := true) -> bool:
 				if not await ask_yes("Ahora no puedes lanzarla", Lang.x("No te deja: %s.") % bars, "Lanzarla igualmente", "Dejarla"):
 					return false
 				Game.warn("lanza %s aunque %s no lo permite." % [Game.tag(f[2]), bars])
-			if f[0] in ["hand", "cmd", "gy"] and uids.size() == 1 and effect:
+			if f[0] in ["hand", "cmd", "gy", "lib"] and uids.size() == 1 and effect:
 				way = await _way(f[2], f[0])
 				if way.is_empty():
 					return false
@@ -772,11 +772,13 @@ func play(uids: Array, effect := true) -> bool:
 			pr.queue_free()
 			resolving = false
 		Rules.how[u] = way.k
-		if f[0] == "gy" and way.k != "":
-			Purse.cast(f[2], "gy")
+		if way.k == "gyc":
+			Game.set_me({"gyo": Game._turn_key()})
+		if f[0] in ["gy", "lib"] and way.k != "":
+			Purse.cast(f[2], f[0])
 		var ty: String = Cards.db.get(f[2].s, {}).get("type", "").split("//")[0]
 		if ty.contains("Instant") or ty.contains("Sorcery"):
-			Game.move([u], "ex" if f[0] == "gy" and way.k != "retrace" else ("hand" if way.k == "buyback" else "gy"), {"quiet": true, "spell": true})
+			Game.move([u], "ex" if f[0] == "gy" and way.k not in ["retrace", "gyc"] else ("hand" if way.k == "buyback" else "gy"), {"quiet": true, "spell": true})
 			Game.say("lanza %s." % Game.tag(f[2]))
 			Game.sig({"e": "cast", "cards": [f[2]]})
 			paid()
@@ -848,6 +850,19 @@ func _entering(u: String, how: Dictionary) -> void:
 		return
 	if how.has("counters"):
 		_num("¿Con cuántos contadores entra? (%s)" % how.counters, "Poner", func(n): Game.counter([u], how.counters, n))
+		return
+	if how.has("opts") or how.has("riot"):
+		var r := Resolver.new(self)
+		add_child(r)
+		var l: Array = how.get("opts", ["Contador +1/+1", "Prisa"])
+		var k: String = await r._pick_one("¿Qué eliges?", l.map(func(x): return str(x).strip_edges().capitalize() if how.has("opts") else Lang.x(x)), false)
+		r.queue_free()
+		if how.has("opts"):
+			Game.edit([u], func(c): c["note"] = k)
+		elif k == Lang.x("Prisa"):
+			Game.grant([u], 0, 0, ["haste"], false)
+		else:
+			Game.counter([u], "+1/+1", 1)
 		return
 	if how.has("instead"):
 		var r := Resolver.new(self)
@@ -940,7 +955,7 @@ func bill(uid: String) -> bool:
 	Purse.other = false
 	Purse.eaten = []
 	var f := Game.find(uid)
-	if Game.me.mode != "auto" or not Game.in_game() or not f[0] in ["hand", "cmd", "gy"] or f[0] == "gy" and Purse.alt == null or Game.default_row(f[2]) == 2:
+	if Game.me.mode != "auto" or not Game.in_game() or not f[0] in ["hand", "cmd", "gy", "lib"] or f[0] in ["gy", "lib"] and Purse.alt == null and Rules.ways(f[2], f[0]).is_empty() or Game.default_row(f[2]) == 2:
 		return true
 	var d := Purse.price(f[2], f[0])
 	if int(Purse.solve(d, Purse.keys()).miss) == 0 and int(d.x) == 0:
@@ -1053,6 +1068,12 @@ func strike(uids: Array, p: String) -> void:
 		if int(Game.table.phase) > 4:
 			show_toast("El combate ya ha pasado")
 			return
+		var no: Array = uids.filter(func(u): return not Game.find(u).is_empty() and (Extra.barred(Game.find(u)[2], "attack") or Combat.has(Game.find(u)[2], "defender") and not Combat.text(Game.find(u)[2]).contains("as though it didn't have defender")))
+		if no.size() > 0:
+			show_toast(Lang.x("%s no puede atacar") % Game.find(no[0])[2].n)
+			uids = uids.filter(func(u): return not no.has(u))
+			if uids.is_empty():
+				return
 		var fee := Rules.toll(Game, p) * uids.filter(func(u): return not Game.find(u).is_empty() and not Game.find(u)[2].t and not Game.find(u)[2].has("atk")).size()
 		if fee > 0:
 			if not await ask_yes("Atacar cuesta maná", Lang.x("Para atacar a %s tienes que pagar {%d}.") % [Game.pname(p), fee], "Pagar y atacar", "No atacar"):
@@ -1616,7 +1637,7 @@ func resolve_trigger(d: Dictionary, p: Dictionary, mates := []) -> void:
 	resolving = true
 	var eff := ""
 	if p.u == Watch.MONARCH:
-		eff = "draw a card"
+		eff = "venture into the dungeon" if int(p.i) == 1 else "draw a card"
 	else:
 		for q in Watch.triggers(d):
 			if q.i == p.i:
@@ -1970,6 +1991,16 @@ func _point_from(to: String) -> Array:
 
 # ---------------------------------------------------------------- montones
 
+## Jugar la de arriba, si algo mío lo permite.
+func _top_items() -> Array:
+	if Game.me.zones.lib.is_empty() or not (Extra.sees() or Extra.lets(Game.me.zones.lib[0], "lib") != null):
+		return []
+	var c: Dictionary = Game.me.zones.lib[0]
+	var o: Array = [["Ver la de arriba", func(): explain(c)]]
+	if Extra.lets(c, "lib") != null:
+		o.push_front([Lang.x("Jugar %s") % Cards.display_name(c.s, c.n), func(): play([c.u])])
+	return o + ["-"]
+
 func _library_items() -> Array:
 	var top1 := func(): return Game.me.zones.lib.slice(0, 1).map(func(c): return c.u)
 	return [
@@ -2118,7 +2149,7 @@ func pile_menu(p: Pile) -> void:
 			return
 		it = [["Ver", func(): browse(p.pid, p.zone)]]
 	elif p.zone == "lib":
-		it = _library_items()
+		it = _top_items() + _library_items()
 	else:
 		var all := func(): return Game.me.zones[p.zone].map(func(c): return c.u)
 		it = [["Ver", func(): browse(Game.pid, p.zone)]]
@@ -2655,7 +2686,7 @@ func _check_end() -> void:
 
 ## La IA te pide algo: perder vidas, mandar una carta al cementerio, bloquear...
 func _asked(from: String, e: Dictionary) -> void:
-	if e.t != "ask" or not Game.is_bot(from) and not str(e.get("act", "")) in ["life", "draw", "mill", "discard", "sac", "wipe", "gy", "ex", "hand", "lib", "take", "tap", "count", "counter", "attack", "blink", "exgy", "takegy", "extop", "mktoken", "phase", "flag", "poison", "show", "eff", "livingdeath", "warp", "gytop", "gybot"]:
+	if e.t != "ask" or not Game.is_bot(from) and not str(e.get("act", "")) in ["life", "draw", "mill", "discard", "sac", "wipe", "gy", "ex", "hand", "lib", "take", "tap", "count", "counter", "attack", "blink", "exgy", "takegy", "extop", "mktoken", "phase", "flag", "poison", "show", "eff", "livingdeath", "warp", "gytop", "gybot", "fog", "lose", "showtop", "nu1", "aty", "burnall"]:
 		return
 	if e.get("ok", false) and (Game.is_bot(from) or Game.now() - float(Game.struck.get(from, -999.0)) < 180):
 		Game.obey(e)
@@ -2692,7 +2723,7 @@ func _asked(from: String, e: Dictionary) -> void:
 		tl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		v.add_child(tl)
 	var n := absi(int(e.get("n", 0)))
-	var what: String = {"gy": "Al cementerio", "ex": "Al exilio", "hand": "A la mano", "lib": "A la biblioteca", "take": "Dar el control", "takegy": "Dársela", "exgy": "Exiliarlas", "mktoken": "Crear la ficha", "extop": "Exiliar %d de arriba" % n, "blink": "Exiliarla y devolverla", "phase": "Que salga de fase", "flag": "Vale", "poison": "Recibir %d de veneno" % n, "show": "Enseñar mi mano", "livingdeath": "Cambiar mesa y cementerio", "warp": "Barajarla y enseñar la de arriba", "gytop": "Ponerla encima de la biblioteca", "gybot": "Mi cementerio, al fondo de la biblioteca", "life": "Perder %d" % n if int(e.get("n", 0)) < 0 else "Ganar %d" % n,
+	var what: String = {"gy": "Al cementerio", "ex": "Al exilio", "hand": "A la mano", "lib": "A la biblioteca", "take": "Dar el control", "takegy": "Dársela", "exgy": "Exiliarlas", "mktoken": "Crear la ficha", "extop": "Exiliar %d de arriba" % n, "blink": "Exiliarla y devolverla", "phase": "Que salga de fase", "flag": "Vale", "poison": "Recibir %d de veneno" % n, "show": "Enseñar mi mano", "livingdeath": "Cambiar mesa y cementerio", "warp": "Barajarla y enseñar la de arriba", "fog": "Vale", "lose": "He perdido", "showtop": "Enseñarle la de arriba", "nu1": "Vale", "aty": "Vale", "burnall": "Hacerlo", "gytop": "Ponerla encima de la biblioteca", "gybot": "Mi cementerio, al fondo de la biblioteca", "life": "Perder %d" % n if int(e.get("n", 0)) < 0 else "Ganar %d" % n,
 		"discard": "Descartar una al azar" if n < 2 else "Descartar %d al azar" % n, "draw": "Robar %d" % n, "mill": "Moler %d" % n, "tap": "Girarla o enderezarla", "count": "Poner los contadores", "sac": "Sacrificar la peor criatura", "wipe": "Mis criaturas al %s" % ("exilio" if e.get("to_ex", false) else "cementerio")}.get(e.act, "Hacerlo")
 	var end := func():
 		Game.tell(from, {}, "done")
@@ -2828,13 +2859,13 @@ func _blocks(from: String, e: Dictionary) -> void:
 		if Rules.safe(Game):
 			r.dmg = 0
 		if r.dmg > 0:
-			Game.set_life(int(Game.me.life) - r.dmg)
+			Game.set_life(int(Game.me.life) - Extra.loses(Game, r.dmg))
 		if r.poison > 0:
 			Game.stat("poison", r.poison)
 		for u in r.cmd:
 			Game.commander_damage(u, r.cmd[u])
 		if r.db.size() > 0:
-			Game.move(r.db, "gy")
+			Game.move(Extra.spared(r.db), "gy")
 		if r.da.size() > 0:
 			Game.tell(from, {"act": "gy", "u": r.da, "ok": true, "why": "Mueren al ser bloqueadas"}, "do" if Game.is_bot(from) else "ask")
 		if r.gain > 0:

@@ -36,7 +36,7 @@ func sync() -> void:
 	else:
 		count = s.get("zones", {}).get(zone, []).size()
 	view.visible = count > 0
-	view.hide_face = zone == "lib"
+	view.hide_face = zone == "lib" and not (pid == Game.pid and count > 0 and Extra.sees())
 	if count > 0:
 		var d := top()
 		view.setup(d if not d.is_empty() else {"o": pid}, pid, zone)

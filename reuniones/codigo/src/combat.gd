@@ -2,6 +2,13 @@ class_name Combat
 extends RefCounted
 ## Cuentas de combate y valor de las cartas, para la IA y para el panel de bloqueos.
 
+## El texto en inglés tal cual, con mayúsculas.
+static func raw(c: Dictionary) -> String:
+	if c.has("x"):
+		return str(c.x.get("text", ""))
+	var f := Cards.face(str(c.get("s", "")), int(c.get("f", 0)))
+	return str(f.get("or", f.get("text", "")))
+
 static func text(c: Dictionary) -> String:
 	if c.has("x"):
 		return str(c.x.get("text", "")).to_lower()
@@ -80,7 +87,7 @@ static func worth(c: Dictionary) -> float:
 
 static func can_block(b: Dictionary, a: Dictionary) -> bool:
 	var key: String = Game._turn_key()
-	if a.get("ub", "") == key or b.get("nb", "") == key:
+	if a.get("ub", "") == key or b.get("nb", "") == key or Extra.barred(b, "block"):
 		return false
 	for p in Game.players():
 		for q in Game.state(p).get("zones", {}).get("bf", []):
@@ -95,6 +102,28 @@ static func can_block(b: Dictionary, a: Dictionary) -> bool:
 	if b.get("t", false) or has(b, "decayed") or text(b).contains("can't block"):
 		return false
 	var t := text(a)
+	if t.contains("can't be blocked except by") and not (rx("except by creatures with flying or reach").search(t) and (has(b, "flying") or has(b, "reach"))) and not (rx("except by creatures with flying(?! or)").search(t) and has(b, "flying")):
+		return false
+	var pw := rx("can't be blocked by creatures with power (\\d+) or (less|greater)").search(t)
+	if pw and (Watch.power(b) <= int(pw.get_string(1)) if pw.get_string(2) == "less" else Watch.power(b) >= int(pw.get_string(1))):
+		return false
+	var af := Game.find_any(str(a.get("u", "")))
+	if not af.is_empty():
+		var said := Extra.said(af[0])
+		if said.contains("creatures you control with power or toughness 1 or less can't be blocked") and mini(pt(a).x, pt(a).y) <= 1:
+			return false
+		if said.contains("creatures you control with +1/+1 counters on them can't be blocked") and int(a.get("c", {}).get("+1/+1", 0)) > 0:
+			return false
+		var gv := rx("creatures you control with power (\\d+) or less can't be blocked by creatures with power (\\d+) or greater").search(Extra.said(af[0]))
+		if gv and Watch.power(a) <= int(gv.get_string(1)) and Watch.power(b) >= int(gv.get_string(2)):
+			return false
+	for l in ["island", "swamp", "forest", "mountain", "plains"]:
+		if has(a, l + "walk"):
+			var fb := Game.find_any(str(b.get("u", "")))
+			if not fb.is_empty() and Game.state(fb[0]).get("zones", {}).get("bf", []).any(func(q): return Watch._types(q).to_lower().contains(l)):
+				return false
+	if t.contains("can't block and can't be blocked"):
+		return false
 	if t.contains("can't be blocked.") or has(a, "shadow") or has(a, "horsemanship") or has(a, "menace"):
 		return false
 	if has(a, "flying") and not has(b, "flying") and not has(b, "reach"):
@@ -104,6 +133,8 @@ static func can_block(b: Dictionary, a: Dictionary) -> bool:
 ## pairs: [[atacante, bloqueador o {}]]. Devuelve daño, muertos de cada lado, etc.
 static func resolve(pairs: Array, ab: Array, bb: Array) -> Dictionary:
 	var r := {"dmg": 0, "cmd": {}, "da": [], "db": [], "gain": 0, "poison": 0}
+	if Game.me.get("fog", "") == Game._turn_key():
+		return r
 	for q in pairs:
 		var a: Dictionary = q[0]
 		var b: Dictionary = q[1]
@@ -141,6 +172,10 @@ static func resolve(pairs: Array, ab: Array, bb: Array) -> Dictionary:
 			r.gain += hit
 		if a.get("cm", false) and hit > 0:
 			r.cmd[a.u] = hit
+	if pairs.size() > 0 and r.dmg > 0:
+		var fa := Game.find_any(str(pairs[0][0].get("u", "")))
+		if not fa.is_empty():
+			r.dmg = Extra.boost(fa[0], "", r.dmg)
 	return r
 
 ## Cómo bloquearía la IA. {atacante: bloqueador}
