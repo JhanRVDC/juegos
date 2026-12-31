@@ -3,24 +3,14 @@ extends Control
 
 const TABS := ["Jugar", "Mazos", "Tu mesa", "Ajustes", "Ayuda"]
 const NEWS := [
-	["1.7.2", ["Más de mil mazos guardados en tu ordenador, por si Moxfield no va; se renuevan cada semana", "Foto y nombre del comandante en el buscador, y filtro por bracket", "Informe de partidas: apunta las cartas que el juego no ha sabido hacer"]],
-	["1.7.1", ["Esta portada nueva", "Partidas de hasta seis, con o sin bots", "Las copias y las fichas llevan su propia marca"]]]
+	["1.7.3", ["El estilo del menú se ve de fondo en toda la portada", "La casilla de Tu mesa enseña tu tapete y tu reverso"]],
+	["1.7.2", ["Más de mil mazos guardados en tu ordenador, por si Moxfield no va; se renuevan cada semana", "Foto y nombre del comandante en el buscador, y filtro por bracket", "Informe de partidas: apunta las cartas que el juego no ha sabido hacer"]]]
 static var tab := 0
 var main: Control
 var arts: Array = []      # ilustraciones de los comandantes, la del último mazo primero
 var tabs: Array = []
 var area := Control.new()
-var bg := TextureRect.new()
 var line := ColorRect.new()
-
-const BACK := """
-shader_type canvas_item;
-uniform vec3 deep : source_color = vec3(0.09, 0.054, 0.042);
-void fragment(){
-	vec3 c = textureLod(TEXTURE, UV, 2.5).rgb * 0.42;
-	float edge = smoothstep(0.15, 0.95, UV.y) * 0.75 + 0.15;
-	COLOR = vec4(mix(c, deep, edge), 1.0);
-}"""
 
 func _init(m: Control = null) -> void:
 	main = m
@@ -34,19 +24,16 @@ func _ready() -> void:
 			if c.cmd and not arts.has(c.id):
 				arts.append(c.id)
 				break
-	bg.set_anchors_preset(PRESET_FULL_RECT)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	bg.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	bg.mouse_filter = MOUSE_FILTER_IGNORE
-	var sm := ShaderMaterial.new()
-	sm.shader = Shader.new()
-	sm.shader.code = BACK
-	sm.set_shader_parameter("deep", UI.DEEP)
-	bg.material = sm
-	add_child(bg)
-	_back_art(arts[0] if arts.size() > 0 else "")
 	Cards.image_ready.connect(_art_in)
+	# el tapete y el reverso se ven aquí en cuanto se cambian
+	var tm := Timer.new()
+	tm.wait_time = 0.3
+	tm.autostart = true
+	tm.timeout.connect(func():
+		var now := _look_now()
+		if tab == 2 and now != _looked:
+			go(2, false))
+	add_child(tm)
 	# cabecera
 	var name_l := UI.label("Reuniones Mágicas", 40, UI.TEXT, UI.display)
 	name_l.position = Vector2(48, 22)
@@ -126,17 +113,7 @@ func _cap(t: String) -> Label:
 	l.size_flags_vertical = SIZE_SHRINK_CENTER
 	return l
 
-var _bg_id := ""
-func _back_art(id: String) -> void:
-	_bg_id = id
-	var t: Texture2D = Cards.big_art(id) if id != "" else null
-	if t == null and id != "":
-		t = Cards.image(id, 0, "art")
-	bg.texture = t if t else load("res://portada.jpg")
-
 func _art_in(k: String) -> void:
-	if _bg_id != "" and k.begins_with(_bg_id) and k.ends_with("art"):
-		_back_art(_bg_id)
 	for c in area.get_children():
 		if c is Cell and c.art != "" and k.begins_with(c.art) and k.ends_with("art"):
 			c.load_art()
@@ -258,16 +235,26 @@ func _decks() -> void:
 	_put(Cell.new("Crear mazo", "A mano o que lo haga el juego", _art(1), func(): main.brew({})), 0, 0, 3, 2)
 	_put(Cell.new("Explorar mazos", "Más de mil guardados, y también Moxfield" if Pack.find("").size() > 0 else "En Moxfield y Archidekt", _art(2), main.explore), 0, 2, 3, 2)
 	_put(Cell.new("Añadir mazo", "Con el enlace o pegando la lista", _art(3), func(): main.deck_editor({}, func(_d): main.home())), 0, 4, 3, 2)
-	var l: Control = main._deck_list(func(dk): main.deck_editor(dk, func(_d): main.home()), 176, _back_art)
+	var l: Control = main._deck_list(func(dk): main.deck_editor(dk, func(_d): main.home()), 176, func(_c): pass)
 	_put(l, 3, 0, 9, 6)
 	for g in l.find_children("*", "GridContainer", true, false):
 		g.columns = 3
 
+var _looked: Array = []
+func _look_now() -> Array:
+	var mat := str(Game.profile.get("mat", ""))
+	var bk := str(Game.profile.get("back", ""))
+	return [mat, bk, mat != "" and Cards.web_image(mat, "mat") != null, bk != "" and Cards.web_image(bk, "back") != null]
+
 func _table() -> void:
-	var m := Cell.new("Tapete y reverso", "Con tus propias imágenes", _art(0), func(): Look.open(main), 34)
+	_looked = _look_now()
+	var m := Cell.new("Tapete y reverso", "Así se verá en la mesa" if _look_now()[2] else "Con tus propias imágenes", _art(0), func(): Look.open(main), 34)
 	_put(m, 0, 0, 7, 6)
+	if _looked[2]:
+		m.art = ""
+		m.pic.texture = Cards.web_image(_looked[0], "mat")
 	var bk := TextureRect.new()
-	bk.texture = Cards.back_of(Game.pid)
+	bk.texture = Cards.web_image(_looked[1], "back") if _looked[3] else UI.back()
 	bk.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bk.material = UI.rounded_shader()
 	bk.mouse_filter = MOUSE_FILTER_IGNORE
