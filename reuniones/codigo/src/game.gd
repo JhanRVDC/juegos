@@ -573,7 +573,7 @@ func _write_save() -> void:
 		f.store_string(JSON.stringify({"me": me, "table": table, "sid": sid, "ev_n": ev_n, "ev_log": ev_log, "rx": rx, "uid_n": uid_n, "names": names, "log": log_lines.slice(-60), "bots": Net.peers.values().map(func(b): return b.pack())}))
 
 func _process(_d: float) -> void:
-	if _room() == "":
+	if _room() == "" or Motor.busy:
 		return
 	var t := now()
 	if _send and t >= _send_at and _up() > 0:
@@ -607,7 +607,7 @@ func _commit() -> void:
 	changed.emit(pid)
 
 func _notification(w: int) -> void:
-	if w == NOTIFICATION_WM_CLOSE_REQUEST and _room() != "":
+	if w == NOTIFICATION_WM_CLOSE_REQUEST and _room() != "" and not Motor.busy:
 		_write_save()
 		_flush()
 		_tx({"k": "bye"})
@@ -792,6 +792,8 @@ func event(e: Dictionary) -> void:
 	_tx(m)
 
 func _on_msg(from: String, m: Dictionary) -> void:
+	if Motor.busy or str(m.get("k", "")) in ["mt", "me"]:
+		return
 	var fresh := not last_seen.has(from)
 	last_seen[from] = now()
 	if m.has("sid") and (not rx.has(from) or rx[from].sid != m.sid):

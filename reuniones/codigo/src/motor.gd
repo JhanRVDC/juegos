@@ -119,6 +119,14 @@ static func _install(say: Callable) -> String:
 static func _sum(f: String) -> String:
 	return FileAccess.get_sha256(f) if FileAccess.file_exists(f) else ""
 
+## Apunta un fallo en la carpeta de informes, con lo último que ha dicho el motor.
+static func note(t: String) -> void:
+	var at := OS.get_user_data_dir().path_join("informes")
+	DirAccess.make_dir_recursive_absolute(at)
+	var f := FileAccess.open(at.path_join("%s.txt" % Time.get_datetime_string_from_system().replace(":", "-")), FileAccess.WRITE)
+	if f:
+		f.store_string("Reuniones Mágicas %s\n%s\n\n%s\n" % [Boot.VERSION, t, diary()])
+
 ## Lo último que ha escrito el motor, para saber qué ha pasado si falla.
 static func diary() -> String:
 	var f := home().path_join("server/motor.log")
@@ -127,12 +135,27 @@ static func diary() -> String:
 	var l := FileAccess.get_file_as_string(f).split("\n")
 	return "\n".join(l.slice(maxi(0, l.size() - 160)))
 
+## Lo arranca por adelantado, para que al empezar la partida ya esté listo.
+static func warm() -> void:
+	if installed() and home() != "" and not OS.has_environment("MESA_MOTOR_URL"):
+		launch()
+
+## Nuestra parte del motor va dentro del juego: así las cartas nuevas llegan con cada versión.
+static func _patch(to: String) -> void:
+	var b := FileAccess.get_file_as_bytes("res://motor/reuniones.jar")
+	if b.size() < 1000 or FileAccess.file_exists(to) and FileAccess.get_file_as_bytes(to) == b:
+		return
+	var f := FileAccess.open(to, FileAccess.WRITE)
+	if f:
+		f.store_buffer(b)
+
 static func launch() -> bool:
 	var h := home()
 	if h == "":
 		return false
 	if pid > 0 and OS.is_process_running(pid):
 		return true
+	_patch(h.path_join("server/reuniones.jar"))
 	var java := h.path_join("runtime/bin/" + ("javaw.exe" if OS.get_name() == "Windows" else "java"))
 	if not FileAccess.file_exists(java):
 		return false
@@ -163,6 +186,108 @@ func open(url := "ws://127.0.0.1:%d" % PORT, wait := 90.0) -> bool:
 		await get_tree().create_timer(.7).timeout
 	return false
 
+## Por la sala, con el motor en el ordenador de otro.
+var cable: Cable
+static var busy := false     # hay una partida con motor en marcha: la mesa antigua se aparta
+
+func open_far(host: String) -> bool:
+	cable = Cable.new(host, Crypto.new().generate_random_bytes(5).hex_encode())
+	add_child(cable)
+	Net.message.connect(_far)
+	cable.got.connect(_got)
+	cable.gone.connect(func(): lost.emit())
+	up = true
+	# los estados viajan como diferencias: mucho menos que mandar
+	return await ask("setCapabilities", [["stateDiffs"]], 40) != null or error != "sin respuesta"
+
+func _far(from: String, m: Dictionary) -> void:
+	if str(m.get("k", "")) == "mt" and from == cable.to and str(m.get("to", "")) == Net.pid and str(m.get("s", "")) == cable.id:
+		cable.take(m)
+
+func _send(s: String) -> void:
+	if cable:
+		cable.put(s)
+	else:
+		ws.send_text(s)
+
+func _got(s: String) -> void:
+	var j = JSON.parse_string(s)
+	if not j is Dictionary:
+		return
+	if j.has("id") and waits.has(int(j.id)):
+		waits[int(j.id)] = j
+	elif j.has("method"):
+		if j.method == "WATCHGAME":
+			if not j.get("data") is Dictionary:
+				j["data"] = {}
+			j.data["gameId"] = j.get("objectId", "")
+		if j.has("state") and not _whole(j):
+			return
+		event.emit(str(j.method), j.get("data"))
+
+var _last := {}
+var _seq := -1
+## Rehace el estado completo a partir del anterior y lo que ha cambiado.
+func _whole(j: Dictionary) -> bool:
+	var bare_view: bool = str(j.method) in ["GAME_INIT", "GAME_UPDATE", "REPLAY_INIT", "REPLAY_UPDATE"]
+	var st: Dictionary = j.state
+	var v = null
+	if st.has("patch"):
+		if int(st.get("base", -2)) != _seq:
+			tell("gameStateResync", [game, ""])
+			return false
+		v = apply(_last, st.patch)
+		if not v is Dictionary:
+			tell("gameStateResync", [game, ""])
+			return false
+		if bare_view:
+			j["data"] = v
+		else:
+			if not j.get("data") is Dictionary:
+				j["data"] = {}
+			j.data["gameView"] = v
+	else:
+		v = j.get("data") if bare_view else (j.data.get("gameView") if j.get("data") is Dictionary else null)
+	if v is Dictionary:
+		_last = v
+	_seq = int(st.get("seq", _seq))
+	return true
+
+## Un cambio: [valor] pone, [] quita, {clave: cambio}, [largo, {posición: cambio}] o ["o", {clave: cambio o 0}].
+static func apply(old, p) -> Variant:
+	if p is Dictionary:
+		var o: Dictionary = old.duplicate() if old is Dictionary else {}
+		for k in p:
+			if p[k] is Array and p[k].is_empty():
+				o.erase(k)
+			else:
+				o[k] = apply(o.get(k), p[k])
+		return o
+	if p is Array:
+		if p.size() == 1:
+			return p[0]
+		if p.size() == 2 and p[0] is String:
+			var o := {}
+			var was: Dictionary = old if old is Dictionary else {}
+			for k in p[1]:
+				var q = p[1][k]
+				o[k] = was.get(k) if (q is float or q is int) else apply(was.get(k), q)
+			return o
+		if p.size() == 2 and p[1] is Dictionary:
+			var a: Array = old.duplicate() if old is Array else []
+			for i in p[1]:
+				var at := int(i)
+				while a.size() <= at:
+					a.append(null)
+				a[at] = apply(a[at], p[1][i])
+			a.resize(int(p[0]))
+			return a
+	return p
+
+func _exit_tree() -> void:
+	if cable and Net.message.is_connected(_far):
+		Net.message.disconnect(_far)
+
 var _beat := 0
 ## Señal de vida: sin ella, a los tres minutos el motor da por perdido a quien está pensando.
 func _alive() -> void:
@@ -172,19 +297,11 @@ func _alive() -> void:
 
 func _process(_d: float) -> void:
 	_alive()
-	if not up:
+	if not up or cable:
 		return
 	ws.poll()
 	while ws.get_available_packet_count() > 0:
-		var j = JSON.parse_string(ws.get_packet().get_string_from_utf8())
-		if not j is Dictionary:
-			continue
-		if j.has("id") and waits.has(int(j.id)):
-			waits[int(j.id)] = j
-		elif j.has("method"):
-			if j.method == "WATCHGAME" and j.get("data") is Dictionary:
-				j.data["gameId"] = j.get("objectId", "")
-			event.emit(str(j.method), j.get("data"))
+		_got(ws.get_packet().get_string_from_utf8())
 	if ws.get_ready_state() == WebSocketPeer.STATE_CLOSED:
 		up = false
 		lost.emit()
@@ -195,7 +312,7 @@ func ask(m: String, p: Array = [], wait := 60.0) -> Variant:
 	n += 1
 	var id := n
 	waits[id] = null
-	ws.send_text(JSON.stringify({"jsonrpc": "2.0", "id": id, "method": m, "params": p}))
+	_send(JSON.stringify({"jsonrpc": "2.0", "id": id, "method": m, "params": p}))
 	var until := Time.get_ticks_msec() + int(wait * 1000)
 	while waits[id] == null and up and Time.get_ticks_msec() < until and is_inside_tree():
 		await get_tree().process_frame
@@ -212,7 +329,7 @@ func ask(m: String, p: Array = [], wait := 60.0) -> Variant:
 
 func tell(m: String, p: Array) -> void:
 	n += 1
-	ws.send_text(JSON.stringify({"jsonrpc": "2.0", "id": n, "method": m, "params": p}))
+	_send(JSON.stringify({"jsonrpc": "2.0", "id": n, "method": m, "params": p}))
 
 # respuestas a lo que pregunta la partida
 func uuid(id = null) -> void: tell("sendPlayerUUID", [game, "", id])

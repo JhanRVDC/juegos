@@ -591,6 +591,12 @@ func drop_at(p: Vector2, d: Dictionary) -> void:
 	if not mine():
 		table.drop_on_player(pid, d)
 		return
+	if table.has_method("pin"):
+		if d.zone == "bf":
+			table.pin(d.uids, unspot(magnet(p, d.uids).pos))
+		else:
+			table._drop(d)
+		return
 	if d.zone == "bf":
 		var to := magnet(p - d.get("grab", Vector2.ZERO) * hand_size().y, d.uids)
 		Game.put_at(d.uids, unspot(to.pos), d.get("from", ""), places())

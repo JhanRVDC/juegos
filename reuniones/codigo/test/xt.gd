@@ -9,6 +9,7 @@ func _ready():
 	var riv := [{"name": "Quique", "deck": by.call("omnath")}, {"name": "Greta", "deck": by.call("zuko")}, {"name": "Ciro", "deck": by.call("ratones")}]
 	var t0 := Time.get_ticks_msec(); print("empieza ", await main.start_engine(by.call("vampiros"), riv), " ", Time.get_ticks_msec() - t0, " ms"); t = main.screen
 	await w(6); await shot("x0"); print("ASK ", t.ask.get("k", ""), " ", t.msg.text); var seen := {}; var turn := -1; var tried := {}
+	Game.profile["hsort"] = "color"
 	var until := Time.get_ticks_msec() + int(OS.get_environment("XT") if OS.has_environment("XT") else "120") * 1000
 	while Time.get_ticks_msec() < until and not t.over:
 		await w(.12)
@@ -27,4 +28,8 @@ func _ready():
 		if k == "GAME_TARGET" and t.can.size() > 0: t._uuid(t.can.keys()[randi() % t.can.size()]); continue
 		var b: Array = t.btns.get_children().filter(func(x): return not x.is_queued_for_deletion())
 		if b.size() > 0: b[0].pressed.emit()
-	await shot("xfin"); print("FINAL ask ", t.ask.get("k", ""), " avisos ", t.nudges, " prioridad ", t.view.get("priorityPlayerName"), " paso ", t.step, " panel ", t.panel); print("LOG ", t.last_logs.slice(-25)); print("sin foto ", t.wanted.keys().filter(func(q): return not t.ids.has(q)).slice(0, 20)); print("FIN"); get_tree().quit()
+	await w(1); var hh: Array = Game.me.zones.hand.map(func(c): return c.n); print("MANO ", hh)
+	if hh.size() > 2: t._hand_to(Game.me.zones.hand[0].u, Game.me.zones.hand[2].u); await w(.4); print("MANO ", Game.me.zones.hand.map(func(c): return c.n))
+	if Game.me.zones.bf.size() > 0: t.boards[Game.pid].drop_at(Vector2(700, 60), {"uids": [Game.me.zones.bf[0].u], "zone": "bf"}); await w(.6); print("PIN ", t.pins)
+	t._note("prueba"); await shot("xfin2"); main.rec.save(); print("REPS ", Replay.list().slice(0, 2), " ", main.rec.lines.size()); print("MANA ", t.view.players.map(func(p): return p.get("manaPool")))
+	await shot("xfin"); print("FINAL ask ", t.ask.get("k", ""), " avisos ", t.nudges, " prioridad ", t.view.get("priorityPlayerName"), " paso ", t.step, " panel ", t.panel); print("LOG ", t.last_logs.slice(-25)); print("sin foto ", t.wanted.keys().filter(func(q): return not t.ids.has(q)).slice(0, 20)); t.leave.emit(); await w(2.5); main.watch(Replay.folder() + Replay.list()[0]); await w(3); var rv = main.screen; print("MARCAS ", rv.marks.size(), " ", rv.ev.size()); rv.slider.value = rv.slider.max_value * .8; await w(2); await shot("xrep"); print("FIN"); get_tree().quit()

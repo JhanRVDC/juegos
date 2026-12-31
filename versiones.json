@@ -1,10 +1,10 @@
 {
  "reuniones": {
-  "code": 131,
-  "sha": "b0fc6633c17538cceb40906f10f78bb178af4fd9b414be1cc045cf8edf0f6761",
-  "sig": "RFgEPXOuFcdsmvu97YlsAr39dwDAJVscnsBRb3Ua/y9DsfKSfoKCmkJkZrR3TrCOPYXzh/UA0yT+Hc1hXzE1/iK/+q96/xSbLO+j6WsaRrDSqai4NviNP8i3lP2dnqRJRDN16s351BPXaPj8OTsyl3sxx8JxlLfGJ6e3LGVwmWEHfSGx+iIWucq1KKWW/VFSkm0fQaYX+9KD/pZ9rLbXRN/e1Lcom58fhMl4on6knXORu4sMCIvu7tZkO6cq5cyGElIgM8dnb/Jf7QhrXk4XHd4PmYnpELRREz90i/OSQqNMnM83B4qBDeUFLFdJ8m7W5uMUpWujJP8P757U2U3eXKBG3ATabxjr5rMiA7EQWhaO/wL3KQkhZxMralukkEfFsxbgrNHwwAGnn36gj0h7W319D9vmk4m1belqWIAjSmmRtU/pvVyiP0TxptsgsvZGpA6aqpP3BdhN5Qvd7bmr1QT9naRo2s7fNRjB7qLMkH4mH1We5hQLYjD1ydDs0OL+",
-  "v": "1.7.10.4",
+  "code": 132,
+  "sha": "d8eb6d96715042386384c149c3b1dcf2303769f4a46c70c2dc8a6616eb9e44f1",
+  "sig": "enMW7FsGSvpn/LFfkJ02M3LeVU9+ySLzzK10+/xXkRF9LcmtSg+JdbzvKE/U93q+XjHqOLmCT8iPBPeF6ytSzxhasRQOHECk3U/EA6e/oUVYRcOkRSOSPT1cgUATWQoGm/7JY2QxnV+zsiUDY51xjxR6gFQiRIwsDbioXbpbPme9s85+2+n5g2asCUqY0M41ijANQQRSKpkkvRkDpVWD8uVCWg3C1OT7RgRKzOFiqZ/kzSEWXTOS08RuF6Pg4ovQ9btFSxwefp8Sfb+pme/v46bYfEiqR0MFyJOsmECFImiYuDvtMQLHUO/FHcR/EI5cQVvIWwVa67YLeqEGyebZ0lTLhMgu6e4H/pRoCJXwwtAvtS2mwhcYAcizjQg1kiRHGqzpdFn8ShOrmKSmP+VOqONBqWx45SXZ8eYUlq/wvdGcmOktBzKOfd/zP6iZgS5KvHiDa2Mq1S0dNTp0ukA88O7maVNREBFlVX4hsW3rvUOFBIK30gqDcKiGt+mlSGkM",
+  "v": "2.0",
   "pck": "reuniones/juego.pck",
-  "fecha": "2026-12-31"
+  "fecha": "2027-01-01"
  }
 }

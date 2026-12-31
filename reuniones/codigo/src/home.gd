@@ -191,9 +191,9 @@ func _play() -> void:
 		if _named():
 			Game.create_room()
 			main.lobby(), 34), 0, 0, 5, 6)
-	_put(Cell.new("Jugar contra la IA", "Eliges mazo, rivales y bracket", _art(1), func(): if _named(): main.solo_dialog()), 5, 0, 4, 3)
+	_put(Cell.new("Jugar contra la IA", "Eliges mazo, rivales y bracket", _art(1), func(): if _named(): main.solo_dialog(false, true)), 5, 0, 4, 3)
 	var last: String = Game.profile.get("last", "")
-	_put(Cell.new("Partida rápida", Lang.x("Con %s, como la última vez") % last if last != "" else "Con tu primer mazo", _art(2), func(): if _named(): main.solo_dialog(true)), 5, 3, 4, 3)
+	_put(Cell.new("Partida rápida", Lang.x("Con %s, como la última vez") % last if last != "" else "Con tu primer mazo", _art(2), func(): if _named(): main.solo_dialog(true, true)), 5, 3, 4, 3)
 	var j := Cell.new("Unirse a una sala", "", "", Callable())
 	_put(j, 9, 0, 3, 3)
 	var v := VBoxContainer.new()
@@ -299,12 +299,12 @@ func _settings() -> void:
 ## Lo que aún se está probando. Nada de esto cambia el resto del juego.
 func _betas() -> void:
 	var got := Motor.installed()
-	var a := Cell.new("Mesa con el motor de XMage", "Todas las reglas las hace el motor. De momento, solo contra la IA" if got else "Descarga el motor para probarla: unos 140 MB, una sola vez", _art(0), func(): pass)
+	var a := Cell.new("Mesa de antes, sin motor" if got else "Motor de reglas", "La que usabas hasta ahora: mueves las cartas a mano y no todo se hace solo" if got else "Hace falta para jugar con todas las reglas: unos 140 MB, una sola vez", _art(0), func(): pass)
 	a.value = Lang.x("Jugar" if got else "Descargar")
 	_put(a, 0, 0, 6, 3)
 	a.pressed.connect(func():
 		if Motor.installed():
-			main.solo_dialog(false, true)
+			main.solo_dialog()
 			return
 		var e := await Motor.install(func(t, k): if is_instance_valid(a):
 			a.value = "%d %%" % int(k * 100)
@@ -323,7 +323,7 @@ func _betas() -> void:
 		v.add_child(UI.label("Ya lo tienes en el portapapeles.", 18))), 0, 3, 6, 3)
 	var c := Cell.new("Qué es esto", "", "", Callable())
 	_put(c, 6, 0, 6, 6)
-	var t := UI.label("La versión 2.0 usará XMage, un motor de Magic de código abierto con decenas de miles de cartas programadas. Aquí puedes probarlo antes.\n\nYa va: triggers, pila, combate, objetivos, pago de maná automático e IA.\n\nTodavía no: jugar con amigos, mover cartas a mano y las repeticiones. Parte de los avisos sale en inglés.\n\nLa mesa de siempre sigue igual en Jugar.\n\nXMage y Playmat son de sus autores, con licencia MIT.", 18)
+	var t := UI.label("Desde la 2.0 las reglas las lleva XMage, un motor de Magic de código abierto con decenas de miles de cartas programadas. Es lo que usan Jugar contra la IA y las salas con amigos.\n\nEn una sala solo necesita tenerlo quien la crea.\n\nSi algo va mal, en la partida usa Menú, Contar un fallo: se guarda un informe con lo que estaba pasando.", 18)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t.set_anchors_preset(PRESET_FULL_RECT)
 	t.offset_left = 22

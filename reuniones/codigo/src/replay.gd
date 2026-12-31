@@ -32,6 +32,15 @@ func _notification(w: int) -> void:
 	if w == NOTIFICATION_WM_CLOSE_REQUEST or w == NOTIFICATION_PREDELETE:
 		save()
 
+## La mesa con motor cambia entera cada vez.
+func all_dirty() -> void:
+	for p in Game.players():
+		dirty[p] = true
+	dirty["mesa"] = true
+
+func line(t: String) -> void:
+	_add({"l": t})
+
 func _add(d: Dictionary) -> void:
 	if gid == "":
 		return
@@ -39,7 +48,7 @@ func _add(d: Dictionary) -> void:
 	lines.append(JSON.stringify(d))
 
 func _tick() -> void:
-	if Net.room == "" or not Game.in_game():
+	if not Motor.busy and (Net.room == "" or not Game.in_game()) or Motor.busy and not str(Game.table.get("gid", "")).begins_with("motor "):
 		if gid != "":
 			save()
 			gid = ""
@@ -71,7 +80,7 @@ func _tick() -> void:
 				now[k] = s[k]
 		for z in s.get("zones", {}):
 			now["z/" + z] = s.zones[z] if z != "lib" else []
-		if p == Game.pid:
+		if p == Game.pid and not Motor.busy:
 			now["n_lib"] = s.zones.lib.size()
 			now["n_hand"] = s.zones.hand.size()
 		var was: Dictionary = last.get(p, {})

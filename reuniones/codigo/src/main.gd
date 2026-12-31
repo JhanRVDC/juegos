@@ -12,6 +12,7 @@ func _ready() -> void:
 	theme = UI.make_theme()
 	RenderingServer.set_default_clear_color(UI.TABLE)
 	get_window().min_size = Vector2i(1100, 640)
+	Net.message.connect(_net_engine)
 	back = UI.backdrop()
 	add_child(back)
 	Game.table_changed.connect(_route)
@@ -34,7 +35,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "riv", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "riv", "red", "tes", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -363,13 +364,18 @@ func _clean_name(t: String) -> String:
 
 ## quick: con lo mismo de la última vez, sin tocar nada.
 func solo_dialog(quick := false, engine := false) -> void:
+	if engine:
+		if not Motor.installed() and not OS.has_environment("MESA_MOTOR_URL"):
+			_get_engine(solo_dialog.bind(quick, true), solo_dialog.bind(quick, false))
+			return
+		Motor.warm()
 	var decks := Cards.list_decks()
 	if decks.is_empty():
 		deck_editor({}, func(_d):
 			home()
-			solo_dialog(quick))
+			solo_dialog(quick, engine))
 		return
-	var v := UI.dialog(self, "Contra la IA, con el motor de XMage" if engine else "Jugar contra la IA", 620)
+	var v := UI.dialog(self, "Jugar contra la IA" if engine else "Contra la IA, sin motor", 620)
 	var g := GridContainer.new()
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 18)
@@ -404,7 +410,7 @@ func solo_dialog(quick := false, engine := false) -> void:
 		for c in [om, os]:
 			g.get_child(c.get_index() - 1).visible = false
 			c.visible = false
-		msg.text = "Las reglas las lleva XMage. La primera partida tarda más en empezar, porque el motor prepara su lista de cartas: puede ser un minuto o dos."
+		msg.text = "Las reglas las lleva XMage. La primera partida tras instalarlo tarda más en empezar, porque prepara su lista de cartas."
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(msg)
 	var go := UI.button("Empezar", func(): pass, true)
@@ -521,7 +527,7 @@ func start_engine(mine: Dictionary, riv: Array, skill := 2, watch := "") -> bool
 	tick.timeout.connect(func(): if is_instance_valid(l) and not m.up: l.text = Lang.x("Arrancando el motor de reglas... %d s") % int((Time.get_ticks_msec() - t0) / 1000.0))
 	m.add_child(tick)
 	if not await m.open(OS.get_environment("MESA_MOTOR_URL") if OS.has_environment("MESA_MOTOR_URL") else "ws://127.0.0.1:%d" % Motor.PORT, 300.0):
-		return fail.call("El motor de reglas no arranca. En Betas puedes copiar su informe y mandármelo.")
+		return fail.call("El motor de reglas no arranca. He guardado un informe.")
 	tick.queue_free()
 	l.text = "Leyendo los mazos..."
 	var who := Motor.plain_name(Game.profile.name if Game.profile.name != "" else "Jugador")
@@ -564,6 +570,218 @@ func start_engine(mine: Dictionary, riv: Array, skill := 2, watch := "") -> bool
 				break
 			await get_tree().create_timer(.5).timeout
 	return true
+
+# ---------------------------------------------------------------- con amigos y con motor
+
+var hub: Hub
+
+## Nombres distintos para el motor, uno por persona.
+func _engine_names(ps: Array) -> Dictionary:
+	var o := {}
+	var used := {}
+	for p in ps:
+		var b := Motor.plain_name(Game.pname(p))
+		var n := b
+		var i := 2
+		while used.has(n.to_lower()):
+			n = b.left(12) + str(i)
+			i += 1
+		used[n.to_lower()] = true
+		o[p] = n
+	return o
+
+func _look_of(p: String) -> Dictionary:
+	var s := Game.state(p)
+	return {"name": Game.pname(p), "mat": s.get("mat", ""), "back": s.get("back", ""), "art": s.get("art", ""), "ci": s.get("ci", [])}
+
+func host_engine() -> void:
+	if not Motor.installed() and not OS.has_environment("MESA_MOTOR_URL"):
+		_get_engine(host_engine)
+		return
+	var ps: Array = Game.players().filter(func(p): return Game.online(p) and Game.state(p).get("ready", false))
+	var names := _engine_names(ps)
+	var looks := {}
+	for p in ps:
+		looks[names[p]] = _look_of(p)
+	var mine: Dictionary = Game.deck.duplicate(true)
+	var bots := {}
+	for p in ps:
+		if Net.peers.has(p):
+			bots[p] = Net.peers[p].deck.duplicate(true)
+	var friends: Array = ps.filter(func(p): return p != Game.pid and not bots.has(p))
+	var v := UI.dialog(self, "Preparando la partida", 480, false)
+	var l := UI.label("Arrancando el motor de reglas...", 18, UI.SOFT)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(l)
+	var m := Motor.new()
+	add_child(m)
+	hub = Hub.new()
+	hub.guests = friends
+	add_child(hub)
+	var stop := {"on": false}
+	v.add_child(UI.button("Cancelar", func(): stop.on = true))
+	var fail := func(t: String):
+		if m.table_id != "":
+			m.tell("tableRemove", ["", m.room, m.table_id])
+			await get_tree().create_timer(.3).timeout
+		UI.close(v)
+		m.queue_free()
+		hub.queue_free()
+		hub = null
+		Net.send({"k": "me", "a": "no"})
+		if t != "":
+			_say_error(t)
+	if not OS.has_environment("MESA_MOTOR_URL") and not Motor.launch():
+		await fail.call("Falta el motor de reglas")
+		return
+	if not await m.open(OS.get_environment("MESA_MOTOR_URL") if OS.has_environment("MESA_MOTOR_URL") else "ws://127.0.0.1:%d" % Motor.PORT, 300.0):
+		await fail.call("El motor de reglas no arranca.")
+		return
+	var who: String = names[Game.pid]
+	if not await m.login(who):
+		await fail.call("El motor no deja entrar: %s" % m.error)
+		return
+	l.text = "Leyendo los mazos..."
+	await Motor.fill(mine)
+	for p in bots:
+		await Motor.fill(bots[p])
+	var seats: Array = [{"ai": false}] + friends.map(func(_p): return {"ai": false}) + bots.keys().map(func(_p): return {"ai": true})
+	if not await m.make_table("Reuniones Magicas", seats) or not await m.sit(who, false, await m.ready_deck(mine)):
+		await fail.call(Lang.x("XMage aún no tiene estas cartas de tu mazo: %s") % ", ".join(m.lack) if m.lack.size() > 0 else "El motor no acepta tu mazo: %s" % m.error)
+		return
+	for p in bots:
+		if not await m.sit(names[p], true, await m.ready_deck(bots[p])) and not await m.sit(names[p], true, await m.ready_deck(mine)):
+			await fail.call("El motor no acepta el mazo de %s: %s" % [Game.pname(p), m.error])
+			return
+	# se llama a los demás hasta que todos tengan silla
+	hub.call = {"tid": m.table_id, "names": names, "looks": looks}
+	while true:
+		var t = await m.ask("roomGetTableById", [m.room, m.table_id])
+		if not t is Dictionary:
+			await fail.call("Se ha perdido la mesa del motor.")
+			return
+		var here: Array = t.seats.map(func(x): return x.playerName)
+		var miss: Array = friends.filter(func(p): return not here.has(names[p])).map(func(p): return Game.pname(p))
+		if miss.is_empty():
+			break
+		l.text = Lang.x("Esperando a que entre %s...") % ", ".join(miss)
+		if stop.on:
+			await fail.call("")
+			return
+		await get_tree().create_timer(1).timeout
+	var xt: Control = load("res://src/xtable.gd").new()
+	xt.m = m
+	xt.online = true
+	xt.know(mine)
+	xt.mats = looks
+	UI.close(v)
+	_enter(xt, m)
+	if not await m.start():
+		_say_error("El motor no ha podido empezar: %s" % m.error)
+
+func _enter(t: Control, m: Motor) -> void:
+	_swap(t, "xtable")
+	t.leave.connect(func():
+		m.tell("matchQuit", [m.game, ""])
+		await get_tree().create_timer(1.0).timeout
+		m.queue_free()
+		if hub:
+			hub.queue_free()
+			hub = null
+		if Net.room != "" and not Net.local:
+			Game.set_me({"ready": false})
+			lobby()
+		else:
+			home())
+
+func _say_error(t: String) -> void:
+	Motor.note(t)
+	var e := UI.dialog(self, "No se puede empezar", 480)
+	var l := UI.label(t, 18)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	e.add_child(l)
+
+func _get_engine(then: Callable, old := Callable()) -> void:
+	var v := UI.dialog(self, "Falta el motor de reglas", 480)
+	var l := UI.label("Es XMage, el que hace que cada carta cumpla sus reglas. Son unos 140 MB y se descarga una sola vez.", 18)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(l)
+	var b := UI.button("Descargar", func(): pass, true)
+	v.add_child(b)
+	if old.is_valid():
+		v.add_child(UI.button("Jugar sin motor, en la mesa de antes", func():
+			UI.close(v)
+			old.call()))
+	b.pressed.connect(func():
+		b.disabled = true
+		var e := await Motor.install(func(t, k): if is_instance_valid(l): l.text = "%s  %d %%" % [t, int(k * 100)])
+		if not is_instance_valid(v):
+			return
+		if e != "":
+			l.text = e
+			b.disabled = false
+			return
+		UI.close(v)
+		then.call())
+
+# --- el que entra en la sala de otro
+var _going := ""
+
+func _net_engine(from: String, q: Dictionary) -> void:
+	if str(q.get("k", "")) != "me":
+		return
+	if q.get("a", "") == "ven" and str(q.get("to", "")) == Net.pid and _going != str(q.tid) and not Motor.busy:
+		_going = str(q.tid)
+		_join_engine(from, q)
+	elif q.get("a", "") == "no":
+		_going = ""
+	elif q.get("a", "") == "inf" and str(q.get("to", "")) == Net.pid and _reports < 40:
+		_reports += 1
+		Motor.note("De %s, con la %s\n%s" % [Game.pname(from), str(q.get("v", "")).left(20), str(q.get("t", "")).left(30000)])
+
+var _reports := 0
+
+func _join_engine(from: String, q: Dictionary) -> void:
+	var mine: Dictionary = Game.deck.duplicate(true)
+	var who := str(q.names.get(Net.pid, ""))
+	if who == "" or not mine.has("cards"):
+		_going = ""
+		return
+	var v := UI.dialog(self, "Entrando en la partida", 480, false)
+	var l := UI.label("Conectando con el motor de la sala...", 18, UI.SOFT)
+	v.add_child(l)
+	var m := Motor.new()
+	add_child(m)
+	var fail := func(t: String):
+		UI.close(v)
+		m.queue_free()
+		_going = ""
+		_say_error(t)
+	if not await m.open_far(from):
+		fail.call("No contesta el ordenador de quien lleva la sala.")
+		return
+	if not await m.login(who):
+		fail.call("El motor no deja entrar: %s" % m.error)
+		return
+	m.table_id = str(q.tid)
+	var t: Control = load("res://src/xtable.gd").new()
+	t.m = m
+	t.online = true
+	t.know(mine)
+	t.mats = q.looks
+	# puede que la partida ya vaya por la mitad: entonces solo se vuelve a entrar
+	if str(q.get("gid", "")) == "":
+		l.text = "Leyendo tu mazo..."
+		await Motor.fill(mine)
+		if not await m.sit(who, false, await m.ready_deck(mine)):
+			t.free()
+			fail.call(Lang.x("XMage aún no tiene estas cartas de tu mazo: %s") % ", ".join(m.lack) if m.lack.size() > 0 else "El motor no acepta tu mazo: %s" % m.error)
+			return
+	UI.close(v)
+	t.leave.connect(func(): _going = "")
+	_enter(t, m)
+	if str(q.get("gid", "")) != "":
+		t._take("START_GAME", {"gameId": q.gid})
 
 static func _lead(d: Dictionary) -> String:
 	for c in d.cards:
@@ -1112,6 +1330,8 @@ func _deck_review(v: VBoxContainer, d: Dictionary, done: Callable) -> void:
 # ---------------------------------------------------------------- sala
 
 func lobby() -> void:
+	if OS.get_memory_info().get("physical", 0) > 7 << 30:
+		Motor.warm()
 	joined_at = Game.now()
 	var m := _margin(36)
 	_swap(m, "lobby")
@@ -1193,9 +1413,11 @@ func lobby() -> void:
 		if Net.peers.size() > 0:
 			Game.drop_bot(Net.peers.keys()[-1]))
 	bots.add_child(fewer)
-	var start := UI.button("Empezar la partida", Game.start_game, true)
+	var start := UI.button("Empezar la partida", host_engine, true)
 	start.custom_minimum_size.y = 52
 	r.add_child(start)
+	var by_hand := UI.button("Empezar con la mesa de siempre, sin motor", Game.start_game)
+	r.add_child(by_hand)
 	var why := UI.label("", 16, UI.SOFT)
 	why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	r.add_child(why)
@@ -1222,7 +1444,9 @@ func lobby() -> void:
 		bots.visible = start.visible
 		bots.get_child(0).disabled = ps.size() >= MOST or on == 0
 		fewer.visible = Net.peers.size() > 0
-		start.disabled = wait.size() > 0 or on == 0
+		start.disabled = wait.size() > 0 or on == 0 or ps.size() < 2
+		by_hand.visible = start.visible
+		by_hand.disabled = wait.size() > 0 or on == 0
 		if Game.me.mode == "":
 			why.text = "Elige cómo quieres jugar."
 		elif Game.me.deck == "":

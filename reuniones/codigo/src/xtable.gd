@@ -16,6 +16,7 @@ var wanted := {}
 var mats := {}               # nombre en el motor -> {"name", "mat", "back"}
 var last_logs: Array = []
 var over := false
+var online := false
 
 var big := CardView.new()
 var log_box := RichTextLabel.new()
@@ -25,12 +26,13 @@ var bar := PanelContainer.new()
 var msg: RichTextLabel
 var btns := HBoxContainer.new()
 var phases := HBoxContainer.new()
-var pool := HBoxContainer.new()
+var pool := Control.new()
 var stack_box := VBoxContainer.new()
 var panel: Control = null
 var auto_pay := true
 var auto_pass := true
 var _keep := {}
+var paid_at := -9            # última vez que se ha preguntado por el pago
 var _paying: Array = []      # colores que se esperan de la fuente girada
 
 const SIDE := 330.0
@@ -40,6 +42,7 @@ func _ready() -> void:
 	set_anchors_preset(PRESET_FULL_RECT)
 	_keep = {"me": Game.me, "others": Game.others, "table": Game.table, "pid": Game.pid}
 	Replay.viewing = true
+	Motor.busy = true
 	big.mouse_filter = MOUSE_FILTER_IGNORE
 	big.visible = false
 	add_child(big)
@@ -62,7 +65,16 @@ func _ready() -> void:
 	stack_box.add_theme_constant_override("separation", 6)
 	stack_box.z_index = 3
 	add_child(stack_box)
-	pool.add_theme_constant_override("separation", 4)
+	pool.draw.connect(_paint_pool)
+	pool.gui_input.connect(_click_pool)
+	pool.tooltip_text = "Tu maná flotante. Al pagar, pulsa un color para gastar ese"
+	Cards.symbol_ready.connect(pool.queue_redraw)
+	sort_b = UI.button("Ordenar", _sort_menu)
+	sort_b.focus_mode = FOCUS_NONE
+	sort_b.tooltip_text = "También puedes arrastrar una carta de la mano a otro sitio"
+	sort_b.visible = not watching
+	add_child(sort_b)
+	m.lost.connect(_cut)
 	add_child(pool)
 	bar.z_index = 6
 	arrows.z_index = 4
@@ -98,6 +110,10 @@ func _menu() -> void:
 		[("✓ " if auto_pay else "    ") + Lang.x("Pagar el maná solo"), func(): auto_pay = not auto_pay],
 		[("✓ " if auto_pass else "    ") + Lang.x("Seguir solo si no puedo hacer nada"), func(): auto_pass = not auto_pass],
 		["Deshacer lo último", func(): m.act("UNDO")],
+		["Recolocar mis cartas", func():
+			pins.clear()
+			_repin()],
+		["Contar un fallo...", _complain],
 		["Volver a que me pregunte en todo", func(): m.act("PASS_PRIORITY_CANCEL_ALL_ACTIONS")],
 		"-",
 		["Salir" if watching else "Rendirse y salir", func():
@@ -109,6 +125,7 @@ func _menu() -> void:
 
 func _exit_tree() -> void:
 	Replay.viewing = false
+	Motor.busy = false
 	Game.me = _keep.me
 	Game.others = _keep.others
 	Game.table = _keep.table
@@ -172,7 +189,12 @@ func _take(k: String, d) -> void:
 	heard = Time.get_ticks_msec()
 	match k:
 		"START_GAME":
+			if m.game == str(d.gameId):
+				return
 			m.game = str(d.gameId)
+			var hb: Hub = get_parent().hub
+			if hub_owner() and hb:
+				hb.call["gid"] = m.game
 			await m.ask("gameJoin", [m.game, ""])
 			var c = await m.ask("chatFindByGame", [m.game])
 			if c is String:
@@ -188,6 +210,7 @@ func _take(k: String, d) -> void:
 			_toast(_es(_flat(str(d.get("message", "")))))
 		"GAME_ERROR":
 			_toast(str(d))
+			_note("El motor avisa de un error: %s" % str(d))
 		"CHATMESSAGE", "SERVER_MESSAGE":
 			if d is Dictionary:
 				_log(d)
@@ -201,6 +224,9 @@ func _take(k: String, d) -> void:
 				if d.get("gameView") is Dictionary:
 					_see(d.gameView)
 				_question(k, d)
+
+func hub_owner() -> bool:
+	return online and m.cable == null
 
 var chat_id := ""
 func _say(t: String) -> void:
@@ -220,6 +246,12 @@ func _log(d: Dictionary) -> void:
 		return
 	var who := str(d.get("username", d.get("userName", "")))
 	last_logs.append(t)
+	if Lang.now == "es" and str(d.get("messageType", "")) != "TALK":
+		t = XEs.log(t)
+		if t == "":
+			return
+	if not watching and get_parent().get("rec"):
+		get_parent().rec.line(("%s: %s" % [who, t]) if who != "" and str(d.get("messageType", "")) == "TALK" else t)
 	log_box.append_text(("[b]%s:[/b] " % who if who != "" and str(d.get("messageType", "")) == "TALK" else "") + t.replace("[", "[lb]") + "\n")
 
 # ---------------------------------------------------------------- de su idioma al nuestro
@@ -249,7 +281,9 @@ func _see(v) -> void:
 			Game.others[p] = all[p]
 	var st := str(v.get("step", ""))
 	Game.table = Game.table.duplicate()
-	Game.table.merge({"on": true, "turn": int(v.get("turn", 0)), "active": str(v.get("activePlayerId", "")), "order": all.keys(), "phase": 4, "gid": "motor"}, true)
+	Game.table.merge({"on": true, "turn": int(v.get("turn", 0)), "active": str(v.get("activePlayerId", "")), "order": all.keys(), "phase": 4, "gid": "motor " + m.game if m else "motor"}, true)
+	if not watching and get_parent().get("rec"):
+		get_parent().rec.all_dirty()
 	step = st
 	for p in all:
 		if not boards.has(p):
@@ -281,7 +315,7 @@ func _person(p: Dictionary, v: Dictionary) -> Dictionary:
 	var s: Dictionary = Game.me.duplicate() if Game.me.has("zones") else {}
 	var look: Dictionary = mats.get(p.name, {})
 	s.merge({"name": look.get("name", p.name), "life": int(p.life), "gid": "motor", "dead": p.get("hasLeft", false) or int(p.life) <= 0 and int(v.get("turn", 0)) > 1, "tax": {}, "cd": {}, "pool": {}, "stack": [], "mode": "manual",
-		"mat": look.get("mat", ""), "back": look.get("back", ""), "art": look.get("art", ""), "cmds": [], "poison": 0, "energy": 0, "exp": 0, "monarch": p.get("monarch", false), "owe": [], "rad": 0, "cb": false}, true)
+		"mat": look.get("mat", ""), "back": look.get("back", ""), "art": look.get("art", ""), "ci": look.get("ci", _colors(p)), "cmds": [], "poison": 0, "energy": 0, "exp": 0, "monarch": p.get("monarch", false), "owe": [], "rad": 0, "cb": false}, true)
 	for c in p.get("counters", []):
 		var n := str(c.get("name", ""))
 		if n in ["poison", "energy", "experience", "rad"]:
@@ -305,8 +339,7 @@ func _person(p: Dictionary, v: Dictionary) -> Dictionary:
 	if p.playerId == v.get("myPlayerId", ""):
 		for c in v.get("myHand", {}).values():
 			z.hand.append(_card(c, p.playerId, "hand"))
-		if Game.profile.get("hauto", true):
-			z.hand = _sorted(z.hand)
+		z.hand = _sorted(z.hand)
 	s["zones"] = z
 	s["n_lib"] = int(p.get("libraryCount", 0))
 	s["n_hand"] = int(p.get("handCount", 0))
@@ -315,6 +348,15 @@ func _person(p: Dictionary, v: Dictionary) -> Dictionary:
 		if int(mp.get(q[0], 0)) > 0:
 			s.pool[q[1]] = int(mp[q[0]])
 	return s
+
+func _colors(p: Dictionary) -> Array:
+	var o: Array = []
+	for k in chiefs:
+		if chiefs[k].own == p.playerId:
+			for x in chiefs[k].get("ci", []):
+				if not o.has(x):
+					o.append(x)
+	return o
 
 var chiefs := {}             # nombre del comandante y dueño -> {u, s, n, own}
 var wounds := {}             # víctima -> {comandante: daño}
@@ -327,7 +369,7 @@ func _chiefs(v: Dictionary) -> void:
 				var k := "%s|%s" % [c.name, c.get("ownerId", p.playerId)]
 				var s := _find(c)
 				if not chiefs.has(k) or chiefs[k].s == "":
-					chiefs[k] = {"u": str(c.id), "s": s, "n": str(c.name), "own": str(c.get("ownerId", p.playerId))}
+					chiefs[k] = {"u": str(c.id), "s": s, "n": str(c.name), "own": str(c.get("ownerId", p.playerId)), "ci": Array(Combat.rx("[^WUBRG]").sub(str(c.get("originalColorIdentity", "")), "", true).split("", false))}
 	for p in v.players:
 		for c in p.battlefield.values() + p.get("commandList", []) + p.graveyard.values() + p.exile.values():
 			var k := "%s|%s" % [c.get("name", ""), c.get("ownerId", p.playerId)]
@@ -342,13 +384,78 @@ func _chiefs(v: Dictionary) -> void:
 					wounds[q.get_string(2)][chiefs[k].u] = int(q.get_string(1))
 
 func _sorted(a: Array) -> Array:
-	var l: Array = a.map(func(c): return [0 if c.ty.contains("LAND") else 1, float(c.mv), str(c.n), c])
+	var how: String = Game.profile.get("hsort", "cost")
+	var l: Array = a.map(func(c): return [_key(c, how), c])
 	l.sort_custom(func(x, y):
-		for i in 3:
-			if x[i] != y[i]:
-				return x[i] < y[i]
-		return x[3].u < y[3].u)
-	return l.map(func(x): return x[3])
+		for i in 4:
+			if x[0][i] != y[0][i]:
+				return x[0][i] < y[0][i]
+		return x[1].u < y[1].u)
+	l = l.map(func(x): return x[1])
+	if horder.is_empty():
+		return l
+	# ordenada a mano: las nuevas van al final
+	var o: Array = []
+	for u in horder:
+		for c in l:
+			if c.u == u:
+				o.append(c)
+	for c in l:
+		if not horder.has(c.u):
+			o.append(c)
+	return o
+
+var horder: Array = []       # orden de la mano puesto a mano
+var pins := {}               # cartas mías colocadas a mano: u -> [x, y]
+var sort_b: Button
+const SORTS := [["cost", "Por coste"], ["type", "Por tipo"], ["color", "Por color"]]
+
+func _key(c: Dictionary, how: String) -> Array:
+	var ty: String = c.ty
+	var first := 0
+	if how == "type":
+		var l := ["CREATURE", "PLANESWALKER", "BATTLE", "ARTIFACT", "ENCHANTMENT", "INSTANT", "SORCERY"]
+		first = l.size()
+		for i in l.size():
+			if ty.contains(l[i]):
+				first = i
+				break
+	elif how == "color":
+		var mana := str(Cards.db.get(c.s, {}).get("mana", "")).split("//")[0]
+		var on: Array = ["W", "U", "B", "R", "G"].filter(func(x): return mana.contains(x))
+		first = 6 if on.is_empty() else (5 if on.size() > 1 else "WUBRG".find(on[0]))
+	return [0 if ty.contains("LAND") else 1, first, float(c.mv), str(c.n)]
+
+func _sort_menu() -> void:
+	UI.menu(self, SORTS.map(func(s): return [("✓ " if horder.is_empty() and s[0] == Game.profile.get("hsort", "cost") else "    ") + Lang.x(s[1]), func():
+		Game.profile["hsort"] = s[0]
+		Game.save_profile()
+		horder = []
+		Game.me.zones.hand = _sorted(Game.me.zones.hand)
+		_soon()]), sort_b.global_position + Vector2(0, -120))
+
+## Cambia una carta de sitio en la mano.
+func _hand_to(u: String, before: String) -> void:
+	horder = Game.me.zones.hand.map(func(c): return c.u)
+	var back: bool = horder.find(u) < horder.find(before)
+	horder.erase(u)
+	horder.insert(horder.find(before) + (1 if back else 0), u)
+	Game.me.zones.hand = _sorted(Game.me.zones.hand)
+	_soon()
+
+func pin(l: Array, at: Vector2) -> void:
+	for i in l.size():
+		pins[l[i]] = [snappedf(clampf(at.x + i * 0.05, 0, 1), 0.001), snappedf(clampf(at.y, 0, 1), 0.001)]
+	_repin()
+
+func _repin() -> void:
+	for c in Game.me.zones.bf:
+		c.erase("px")
+		c.erase("py")
+		if pins.has(c.u):
+			c["px"] = pins[c.u][0]
+			c["py"] = pins[c.u][1]
+	_soon()
 
 ## Una carta del motor con la forma de las nuestras.
 func _card(c: Dictionary, p: String, z: String) -> Dictionary:
@@ -392,6 +499,9 @@ func _card(c: Dictionary, p: String, z: String) -> Dictionary:
 	if c.get("summoningSickness", false) and ty.contains("CREATURE"):
 		k["sick"] = true
 	k["rules"] = c.get("rules", [])
+	if z == "bf" and pins.has(k.u) and p == Game.pid:
+		k["px"] = pins[k.u][0]
+		k["py"] = pins[k.u][1]
 	for g in view.get("combat", []):
 		if g.get("attackers", {}).has(k.u):
 			k["atk"] = str(g.get("defenderId", ""))
@@ -509,8 +619,16 @@ func _resee() -> void:
 	if view.size() > 0:
 		_see(view)
 
+var kinds := {}              # tipos de criatura de mi mazo, con cuántas llevo
+
 ## Mis cartas salen con la edición que tengo en el mazo.
 func know(d: Dictionary) -> void:
+	for c in d.cards:
+		var k: Dictionary = Cards.db.get(c.id, {})
+		var ty: String = str(k.get("type", ""))
+		if ty.contains("Creature") or ty.contains("Kindred"):
+			for w in ty.get_slice("//", 0).get_slice("—", 1).split(" ", false):
+				kinds[w] = int(kinds.get(w, 0)) + int(c.q)
 	for c in d.cards:
 		var k: Dictionary = Cards.db.get(c.id, {})
 		for nm in str(k.get("n", c.n)).split(" // "):
@@ -583,7 +701,9 @@ func _question(k: String, d: Dictionary) -> void:
 			else:
 				_bar((src + ". " if src != "" and not t.contains(src) else "") + t, [[yes, func(): _yes(true), true], [no, func(): _yes(false)]])
 		"GAME_PLAY_MANA", "GAME_PLAY_XMANA":
+			_can_alone = ""
 			if auto_pay and k == "GAME_PLAY_MANA" and _pay(str(d.get("message", ""))):
+				paid_at = asks
 				return
 			for u in _playable():
 				can[u] = true
@@ -592,9 +712,19 @@ func _question(k: String, d: Dictionary) -> void:
 				l.append(["Hecho", func(): _yes(true), true])
 			if str(op.get("specialButton", "")) != "" or view.get("special", false):
 				l.append([_es(str(op.get("specialButton", "Pago especial"))), func(): _text("special")])
+			if k == "GAME_PLAY_MANA" and auto_pay and _can_alone != "":
+				l.append(["Solo, con las normales", func():
+					_alone = _can_alone
+					_question(k, d), true])
 			l.append(["Cancelar", func(): _yes(false)])
 			_bar(t, l)
+			paid_at = asks
 		"GAME_CHOOSE_ABILITY":
+			if auto_pay and paid_at == asks - 1:
+				var one := _which(d.get("choices", {}))
+				if one != "":
+					_uuid(one)
+					return
 			_list(t, d.get("choices", {}), func(u): _uuid(u))
 		"GAME_CHOOSE_PILE":
 			_piles(t, d)
@@ -628,7 +758,15 @@ func _process(_d: float) -> void:
 		if not paused and line.size() > 0 and Time.get_ticks_msec() > _next:
 			_show_next()
 		return
-	if over or view.is_empty() or not ask.is_empty() or m == null or not m.up:
+	if over or not ask.is_empty() or m == null or not m.up:
+		return
+	if view.is_empty():
+		# al volver a una partida empezada, a veces hay que llamar dos veces
+		if m.game != "" and Time.get_ticks_msec() - heard > 4000:
+			heard = Time.get_ticks_msec()
+			nudges += 1
+			m.tell("gameJoin", [m.game, ""])
+			m.tell("gameResync", [m.game, ""])
 		return
 	if Time.get_ticks_msec() - heard > 5000:
 		heard = Time.get_ticks_msec()
@@ -784,12 +922,11 @@ func _makes(c: Dictionary) -> Array:
 			bad = true
 	return [o, bad]
 
-## Gira una fuente que sirva para lo que falta. Falso si hay que elegir a mano.
-func _pay(text: String) -> bool:
-	var cost := _flat(text.get_slice("<div", 0))
+## Lo que queda por pagar: [[colores que valen para cada símbolo], genérico], o vacío si no se entiende.
+func _cost(text: String) -> Array:
 	var pips: Array = []
 	var gen := 0
-	for q in Combat.rx("\\{([^}]+)\\}").search_all(cost):
+	for q in Combat.rx("\\{([^}]+)\\}").search_all(_flat(text.get_slice("<div", 0))):
 		var s := q.get_string(1)
 		if s.is_valid_int():
 			gen += int(s)
@@ -798,48 +935,129 @@ func _pay(text: String) -> bool:
 		elif s.contains("/") and not s.contains("P"):
 			pips.append(Array(s.split("/")))
 		else:
-			return false
-	if pips.is_empty() and gen == 0:
+			return []
+	return [pips, gen] if gen > 0 or pips.size() > 0 else []
+
+## ¿Quita vida o da más de un maná? Esas las decide la persona.
+static func _special(c: Dictionary) -> bool:
+	for r in c.get("rules", []):
+		var t := _flat(str(r))
+		if not t.contains("Add ") or not t.contains("{T}"):
+			continue
+		if _costly(t):
+			return true
+	return false
+
+static func _costly(t: String) -> bool:
+	return Combat.rx("damage to you|[Pp]ay \\d+ life|lose \\d+ life|[Ss]acrifice|two mana|three mana|for each|amount of|Add X|Add \\{[^}]+\\} ?\\{").search(t) != null
+
+var _hands_off := ""         # hechizo que se ha pedido pagar a mano
+var _alone := ""             # o que lo pague el juego con las normales
+var _due_cost: Array = []
+
+## Gira una fuente que sirva para lo que falta. Falso si hay que elegir a mano.
+func _pay(text: String) -> bool:
+	var what := _flat(text.get_slice("<div", 1)) if text.contains("<div") else text
+	var cost := _cost(text)
+	_due_cost = cost
+	if cost.is_empty() or _hands_off == what:
 		return false
+	var pips: Array = cost[0]
+	var gen: int = cost[1]
 	# lo que ya flota se gasta antes
 	var float_: Dictionary = Game.me.get("pool", {})
-	var big_names := {"W": "WHITE", "U": "BLUE", "B": "BLACK", "R": "RED", "G": "GREEN", "C": "COLORLESS"}
+	var names := {"W": "WHITE", "U": "BLUE", "B": "BLACK", "R": "RED", "G": "GREEN", "C": "COLORLESS"}
 	for p in pips:
 		for x in p:
 			if float_.has(x):
 				_done()
-				m.mana(Game.pid, big_names[x])
+				m.mana(Game.pid, names[x])
 				return true
 	if pips.is_empty() and float_.size() > 0:
 		_done()
-		m.mana(Game.pid, big_names[float_.keys()[0]])
+		m.mana(Game.pid, names[float_.keys()[0]])
 		return true
 	var mine: Dictionary = {}
 	for p in view.players:
 		if p.playerId == Game.pid:
 			mine = p.battlefield
 	var src: Array = []
+	var odd := 0
 	for u in _playable():
 		if mine.has(u) and not mine[u].get("tapped", false):
 			var k := _makes(mine[u])
-			if k[0].size() > 0:
-				src.append([u, k[0], k[1], " ".join(mine[u].get("cardTypes", []))])
-	if src.is_empty():
-		return false
-	# para cada color, la fuente que menos cosas sabe hacer; las que duelen y las criaturas, al final
-	var weight := func(s): return s[1].size() + (20 if s[2] else 0) + (8 if s[3].contains("CREATURE") else 0)
-	src.sort_custom(func(a, b): return weight.call(a) < weight.call(b))
+			if k[0].is_empty():
+				continue
+			if _special(mine[u]):
+				odd += 1
+			elif not " ".join(mine[u].get("cardTypes", [])).contains("CREATURE"):
+				src.append([u, k[0]])
+	# lo menos útil primero, para guardar las que dan de todo
+	src.sort_custom(func(a, b): return a[1].size() < b[1].size())
+	pips = pips.duplicate()
 	pips.sort_custom(func(a, b): return src.filter(func(s): return s[1].any(func(x): return x in a)).size() < src.filter(func(s): return s[1].any(func(x): return x in b)).size())
+	# ¿llegan las normales para todo?
+	var left: Array = src.duplicate()
+	var plan: Array = []
+	var enough := true
 	for p in pips:
-		for s in src:
+		var hit = null
+		for s in left:
 			if s[1].any(func(x): return x in p):
-				_paying = p
-				_uuid(s[0])
-				return true
+				hit = s
+				break
+		if hit == null:
+			enough = false
+			break
+		left.erase(hit)
+		plan.append([hit[0], p])
+	if enough:
+		for i in gen:
+			if left.is_empty():
+				enough = false
+				break
+			var s: Array = left.pop_front()
+			plan.append([s[0], s[1]])
+	# con fuentes que quitan vida o dan de más, decide la persona; un botón deja que siga solo con las normales
+	if odd > 0 and _alone != what:
+		_can_alone = what if enough else ""
 		return false
-	_paying = src[0][1]
-	_uuid(src[0][0])
+	if not enough:
+		_can_alone = ""
+		return false
+	_paying = plan[0][1]
+	_uuid(plan[0][0])
 	return true
+
+var _can_alone := ""
+
+## Al girar una tierra para pagar, la habilidad que toca se elige sola. "" si hay que preguntar.
+func _which(l: Dictionary) -> String:
+	if _due_cost.is_empty():
+		return ""
+	var ok: Array = []
+	for u in l:
+		var t := _flat(str(l[u]))
+		if not t.contains("Add "):
+			return ""
+		if _costly(t):
+			return ""
+		var c: Array = []
+		if t.contains("any color") or t.contains("your commander"):
+			c = ["W", "U", "B", "R", "G"]
+		for q in Combat.rx("\\{([WUBRGC])\\}").search_all(t.get_slice("Add ", 1).get_slice(".", 0)):
+			c.append(q.get_string(1))
+		ok.append([u, c])
+	for p in _due_cost[0]:
+		for q in ok:
+			if q[1].any(func(x): return x in p):
+				_paying = p
+				return str(q[0])
+	if int(_due_cost[1]) > 0 and ok.size() > 0:
+		ok.sort_custom(func(a, b): return a[1].size() < b[1].size())
+		_paying = ok[0][1]
+		return str(ok[0][0])
+	return ""
 
 # ---------------------------------------------------------------- ventanas para elegir
 
@@ -924,7 +1142,23 @@ func _choice(t: String, c: Dictionary) -> void:
 	if l.size() <= 8:
 		_list(title, l, func(k): _text(str(k)))
 		return
+	# primero los tipos de mi mazo, del que más llevo al que menos; el resto, por orden alfabético
+	var ks: Array = l.keys()
+	var mine: Array = ks.filter(func(k): return kinds.has(str(l[k])))
+	mine.sort_custom(func(a, b): return [-kinds[str(l[a])], str(l[a])] < [-kinds[str(l[b])], str(l[b])])
+	var rest: Array = ks.filter(func(k): return not kinds.has(str(l[k])))
+	rest.sort_custom(func(a, b): return str(l[a]).naturalnocasecmp_to(str(l[b])) < 0)
 	var v := _open(title)
+	if mine.size() > 0:
+		v.add_child(UI.label("De tu mazo", 17, UI.LIGHT))
+		var gm := HFlowContainer.new()
+		v.add_child(gm)
+		for k in mine.slice(0, 14):
+			gm.add_child(UI.button("%s (%d)" % [_es(str(l[k])), kinds[str(l[k])]], func(): _text(str(k)), k == mine[0]))
+		v.add_child(UI.label("Todos los demás", 17, UI.LIGHT))
+		ks = mine.slice(14) + rest
+	else:
+		ks = rest
 	var f := LineEdit.new()
 	f.placeholder_text = "Buscar"
 	v.add_child(f)
@@ -938,8 +1172,8 @@ func _choice(t: String, c: Dictionary) -> void:
 		for q in g.get_children():
 			q.queue_free()
 		var n := 0
-		for k in l:
-			if n < 120 and (w == "" or _es(str(l[k])).containsn(w) or str(l[k]).containsn(w)):
+		for k in (ks if w == "" else mine + rest):
+			if n < 400 and (w == "" or _es(str(l[k])).containsn(w) or str(l[k]).containsn(w)):
 				n += 1
 				g.add_child(UI.button(_es(str(l[k])), func(): _text(str(k))))
 	f.text_changed.connect(fill)
@@ -1039,7 +1273,9 @@ func _place() -> void:
 	chat.position = Vector2(w + 12, h - 50)
 	chat.size = Vector2(SIDE - 24, 40)
 	head.position = Vector2(w + 12, h * 0.52 - 30)
-	pool.position = Vector2(12, h - 40)
+	pool.position = Vector2(12, h - 146)
+	pool.size = Vector2(150, 140)
+	sort_b.position = Vector2(w - sort_b.size.x - 14, h - sort_b.size.y - 8)
 	stack_box.position = Vector2(w - 250, top + 62)
 	if bar.visible:
 		_place_bar()
@@ -1069,13 +1305,7 @@ func _draw_all() -> void:
 		b.add_theme_stylebox_override("panel", UI.accent(10) if on else UI.box(Color.TRANSPARENT, 4, 10))
 		b.add_child(l)
 		phases.add_child(b)
-	for c in pool.get_children():
-		pool.remove_child(c)
-		c.queue_free()
-	for x in Game.me.get("pool", {}):
-		pool.add_child(UI.button("%s %d" % [{"W": "Blanco", "U": "Azul", "B": "Negro", "R": "Rojo", "G": "Verde", "C": "Incoloro"}[x], Game.me.pool[x]], func():
-			_done()
-			m.mana(Game.pid, {"W": "WHITE", "U": "BLUE", "B": "BLACK", "R": "RED", "G": "GREEN", "C": "COLORLESS"}[x])))
+	pool.queue_redraw()
 	_stack()
 	var l: Array = Game.me.zones.hand
 	while hand.size() < l.size():
@@ -1088,12 +1318,52 @@ func _draw_all() -> void:
 	var ch := 142.0
 	var cw := ch / CardView.RATIO
 	var w := size.x - SIDE
-	var stp := minf(cw + 6, (w - cw - 260) / maxf(1, l.size() - 1))
+	var stp := minf(cw + 6, (w - cw - 300) / maxf(1, l.size() - 1))
 	for i in hand.size():
 		hand[i].visible = i < l.size()
 		if i < l.size():
 			hand[i].setup(l[i], Game.pid, "hand")
-			hand[i].place(Vector2(120 + (w - 120 - stp * (l.size() - 1) - cw) / 2.0 + i * stp, size.y - 6 - ch), Vector2(cw, ch), 0, false)
+			hand[i].place(Vector2(172 + (w - 172 - stp * (l.size() - 1) - cw) / 2.0 + i * stp, size.y - 6 - ch), Vector2(cw, ch), 0, false)
+
+const LONG := {"W": "WHITE", "U": "BLUE", "B": "BLACK", "R": "RED", "G": "GREEN", "C": "COLORLESS"}
+
+## Maná flotante por colores y, debajo, cuánto podrías sacar con lo que tienes sin girar.
+func _paint_pool() -> void:
+	pool.draw_style_box(UI.box(Color(UI.PANEL, 0.9), 6, 0, 1, UI.LINE), Rect2(Vector2.ZERO, pool.size))
+	var have: Dictionary = Game.me.get("pool", {})
+	var i := 0
+	for x in LONG:
+		var at := Vector2(24 + (i % 2) * 70, 22 + (i / 2) * 32)
+		var n := int(have.get(x, 0))
+		UI.pip(pool, at, 11, x)
+		pool.draw_string(UI.bold, at + Vector2(20, 7), str(n), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, UI.LIGHT if n > 0 else UI.SOFT)
+		i += 1
+	pool.draw_string(UI.body, Vector2(8, 128), Lang.x("Sin girar: %d") % _spare(), HORIZONTAL_ALIGNMENT_LEFT, pool.size.x - 12, 15, UI.SOFT)
+
+func _spare() -> int:
+	var o := 0
+	for p in view.get("players", []):
+		if p.playerId != Game.pid:
+			continue
+		for c in p.battlefield.values():
+			if c.get("tapped", false) or c.get("summoningSickness", false) and c.get("cardTypes", []).has("CREATURE"):
+				continue
+			var best := 0
+			for r in c.get("rules", []):
+				var q := Combat.rx("\\{T\\}[^:]*: Add (.+)").search(_flat(str(r)))
+				if q and not _flat(str(r)).begins_with("{1}") and not _flat(str(r)).begins_with("{2}"):
+					best = maxi(best, maxi(1, Combat.rx("(?<!or )(?<!, )\\{[WUBRGC]\\}").search_all(q.get_string(1).get_slice(".", 0)).size()))
+			if best == 0 and c.get("subTypes", []).any(func(x): return BASICS.has(str(x))):
+				best = 1
+			o += best
+	return o
+
+func _click_pool(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and ask.get("k", "").begins_with("GAME_PLAY"):
+		var k := int((e.position.y - 6) / 32) * 2 + (1 if e.position.x > 75 else 0)
+		if k >= 0 and k < 6 and int(Game.me.get("pool", {}).get(LONG.keys()[k], 0)) > 0:
+			_done()
+			m.mana(Game.pid, LONG[LONG.keys()[k]])
 
 const AIM := Color("ff8a5c")
 var lines: Array = []        # flechas de la pila: [caja, a qué apunta]
@@ -1204,16 +1474,17 @@ func card_click(v = null, _b = null, _c = null) -> void:
 	if not v is CardView:
 		return
 	if can.has(v.data.get("u", "")):
-		_paying = []
+		_paying = _due_cost[0][0] if ask.get("k", "") == "GAME_PLAY_MANA" and _due_cost.size() == 2 and _due_cost[0].size() == 1 else []
 		_uuid(v.data.u)
 	else:
 		preview(v.data)
 
 func start_drag(v, _p = Vector2.ZERO):
-	if v.zone in ["hand", "cmd"] and can.has(v.data.u):
+	if v.owner_pid == Game.pid and not watching and (v.zone in ["hand", "bf"] or v.zone == "cmd" and can.has(v.data.u)):
 		var g := CardView.new()
 		g.setup(v.data, Game.pid, "hand")
-		g.place(Vector2.ZERO, v.size, 0, false)
+		g.modulate.a = 0.85
+		g.place(-v.size / 2, v.size, 0, false)
 		set_drag_preview(g)
 		return {"uids": [v.data.u], "zone": v.zone}
 	return null
@@ -1221,16 +1492,24 @@ func start_drag(v, _p = Vector2.ZERO):
 func _can_drop_data(_p: Vector2, d) -> bool: return d is Dictionary and d.has("uids")
 func _drop_data(_p: Vector2, d) -> void: _drop(d)
 func _drop(d: Dictionary) -> void:
-	if can.has(d.uids[0]):
+	if d.get("zone", "") != "bf" and can.has(d.uids[0]):
 		_uuid(d.uids[0])
 func can_drop_card(_v, d, _p = null) -> bool: return d is Dictionary and d.has("uids")
-func drop_on_card(_v, d, _p = null) -> void: _drop(d)
+func drop_on_card(v, d, p = null) -> void:
+	if d.get("zone", "") == "hand" and v.zone == "hand":
+		if v.data.u != d.uids[0]:
+			_hand_to(d.uids[0], v.data.u)
+	elif d.get("zone", "") == "bf" and v.owner_pid == Game.pid and v.zone == "bf":
+		var b: BoardView = boards[Game.pid]
+		b.drop_at(b.get_global_transform().affine_inverse() * (v.get_global_transform() * (p if p is Vector2 else v.size / 2)), d)
+	else:
+		_drop(d)
 func drop_on_player(_p, d) -> void: _drop(d)
 func card_double(_a = null, _b = null) -> void: pass
 func card_menu(v = null, _b = null) -> void:
 	if v is CardView:
 		preview(v.data)
-func pile_menu(p) -> void: browse(p.pid, p.zone)
+func pile_menu(p) -> void: browse(p.pid, p.zone, maxi(0, p.slot))
 func player_menu(p) -> void:
 	if can.has(p):
 		_uuid(p)
@@ -1249,9 +1528,15 @@ func browse(p: String, zone: String, _n := 0, _x := false) -> void:
 	var l: Array = Game.state(p).get("zones", {}).get(zone, [])
 	if zone == "lib" or l.is_empty():
 		return
-	if zone == "cmd" and can.has(l[0].u):
-		_uuid(l[0].u)
-		return
+	if zone == "cmd":
+		var ok: Array = l.filter(func(c): return can.has(c.u))
+		# con dos comandantes, el que se ha pulsado
+		var both: Array = Game.state(p).get("cmds", [])
+		if both.size() > 1 and _n < both.size():
+			ok = ok.filter(func(c): return c.u == both[_n].u)
+		if ok.size() == 1:
+			_uuid(ok[0].u)
+			return
 	var v := UI.dialog(self, "%s: %s" % [Pile.NAMES[zone], Game.pname(p)], 860)
 	var g := HFlowContainer.new()
 	g.custom_minimum_size = Vector2(860, 200)
@@ -1279,6 +1564,51 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		if b is Button:
 			b.pressed.emit()
 
+# ---------------------------------------------------------------- informes
+
+var _told := 0
+## Deja un informe en el ordenador de quien lleva la sala, con lo que estaba pasando.
+func _note(t: String) -> void:
+	_told += 1
+	if _told > 12:
+		return
+	var now := {"turno": view.get("turn"), "paso": step, "pregunta": ask.get("k", ""), "texto": msg.text, "vidas": view.get("players", []).map(func(p): return [p.name, p.life, p.battlefield.size(), p.get("handCount", 0)])}
+	var all := "%s\n\n%s\n\nÚltimo:\n%s" % [t, JSON.stringify(now), "\n".join(last_logs.slice(-60))]
+	Motor.note(all)
+	if m.cable:
+		Net.send({"k": "me", "a": "inf", "to": m.cable.to, "v": Boot.VERSION, "t": all.left(30000)})
+
+func _complain() -> void:
+	var v := UI.dialog(self, "Contar un fallo", 560)
+	var l := UI.label("Escribe qué ha pasado. Se guarda con lo que hay en la mesa, y si juegas en la sala de otro, le llega a él.", 17, UI.SOFT)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(l)
+	var e := TextEdit.new()
+	e.custom_minimum_size = Vector2(540, 120)
+	e.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	v.add_child(e)
+	_row(v, [["Guardar", func():
+		if e.text.strip_edges() != "":
+			_told = 0
+			_note("LO CUENTA %s: %s" % [Game.profile.name, e.text.strip_edges()])
+			_toast("Guardado. Gracias.")
+		UI.close(v), true], ["Cancelar", func(): UI.close(v)]])
+	e.grab_focus()
+
+var _cutting := false
+func _cut() -> void:
+	if over or _cutting:
+		return
+	_cutting = true
+	_note("Se ha cortado la conexión con el motor")
+	var v := UI.dialog(self, "Se ha cortado la conexión", 480)
+	var l := UI.label("El motor no contesta. Si es un corte de internet puedes esperar: la partida sigue en cuanto vuelva." if m.cable else "El motor de reglas se ha parado. He guardado un informe.", 18)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(l)
+	_row(v, [["Salir", func(): leave.emit(), true], ["Esperar", func():
+		_cutting = false
+		UI.close(v)]])
+
 # ---------------------------------------------------------------- frases del motor en español
 
 const ES := [["^Play instants and activated abilities$", "Puedes jugar instantáneos y habilidades"], ["^Play spells and abilities$", "Juega cartas y habilidades"], ["^Select a card to discard$", "Elige qué descartas"],
@@ -1295,5 +1625,7 @@ static func _es(t: String) -> String:
 	for q in ES:
 		var r := Combat.rx(q[0]).search(t)
 		if r:
+			if q[1].contains(": $1"):
+				return q[1].replace("$1", XEs.what(r.get_string(1)))
 			return Combat.rx(q[0]).sub(t, q[1])
 	return t

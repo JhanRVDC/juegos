@@ -88,7 +88,7 @@ func _gui_input(e: InputEvent) -> void:
 		accept_event()
 	elif e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and zone != "lib":
 		if Rect2(Vector2.ZERO, size).has_point(e.position):
-			table.browse(pid, zone)
+			table.browse(pid, zone, maxi(0, slot) if table.has_method("pin") else 0)
 
 func _get_drag_data(_p: Vector2):
 	if pid != Game.pid or count == 0:

@@ -17,10 +17,13 @@ public class Arranque {
         c.add(new File(System.getProperty("java.home"), win ? "bin/javaw.exe" : "bin/java").getPath());
         c.add("-Xmx1500m");
         c.add("-Dxmage.replays=false");
+        if (System.getProperty("reuniones.pruebas") != null) {
+            c.add("-Dxmage.testMode=true");
+        }
         c.add("-cp");
         // lo nuestro va delante para que mande sobre lo suyo
         c.add("reuniones.jar" + File.pathSeparator + "lib" + File.separator + "*");
-        c.add("mage.server.Main");
+        c.add("reuniones.Principal");
         Process p = new ProcessBuilder(c).directory(dir).redirectErrorStream(true).redirectOutput(new File(dir, "motor.log")).start();
         Runtime.getRuntime().addShutdownHook(new Thread(p::destroyForcibly));
         ProcessHandle.of(pid).ifPresent(h -> h.onExit().thenRun(() -> { p.destroyForcibly(); System.exit(0); }));
