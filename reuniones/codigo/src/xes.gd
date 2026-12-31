@@ -24,6 +24,8 @@ static func _src(t: String) -> String:
 ## Una línea del registro. Vacío = no hace falta enseñarla.
 static func log(t: String) -> String:
 	t = t.strip_edges()
+	if t.begins_with("A mano: "):
+		return t.replace(" a el ", " al ")
 	var by := ""
 	var m := Combat.rx("^(.*?) \\(source: (.+)\\)$").search(t)
 	if m:
@@ -79,6 +81,7 @@ static var LOG: Array = [
 	["^(.+?) gains (\\d+) life$", func(m): return "%s gana %s" % [_g(m, 1), _life(_g(m, 2))]],
 	["^(.+?) pays (\\d+) life(.*)$", func(m): return "%s paga %s" % [_g(m, 1), _life(_g(m, 2))]],
 	["^(.+?) deals (\\d+) damage to (.+)$", func(m): return "%s hace %s de daño a %s" % [token(_g(m, 1)), _g(m, 2), token(_g(m, 3))]],
+	["^(.+?) skips (?:the )?(.+?) step$", func(m): return "%s se salta el paso de %s" % [_g(m, 1), {"Draw": "robar", "Untap": "enderezar", "Upkeep": "mantenimiento"}.get(_g(m, 2), _g(m, 2))]],
 	["^(.+?) skips attack$", func(m): return "%s no ataca" % _g(m, 1)],
 	["^(.+?) attacks (.+?) with (\\w+) creatures?$", func(m): return "%s ataca a %s con %s criatura%s" % [_g(m, 1), _g(m, 2), _n(_g(m, 3)), "" if _n(_g(m, 3)) == "1" else "s"]],
 	["^Attacked player: (.+)$", func(m): return "Ataque a %s:" % _g(m, 1)],

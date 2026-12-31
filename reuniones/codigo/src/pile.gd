@@ -80,8 +80,11 @@ func _paint() -> void:
 func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.pressed:
 		if e.button_index == MOUSE_BUTTON_LEFT and e.double_click and zone == "lib" and pid == Game.pid:
-			Game.draw_cards(1)
-		elif e.button_index == MOUSE_BUTTON_MIDDLE and zone != "lib" and count > 0:
+			if table.has_method("pin"):
+				table.pile_menu(self)
+			else:
+				Game.draw_cards(1)
+		elif e.button_index == MOUSE_BUTTON_MIDDLE and zone != "lib" and count > 0 and not table.has_method("pin"):
 			Game.highlight(top().u)
 		elif e.button_index == MOUSE_BUTTON_RIGHT:
 			table.pile_menu(self)
@@ -99,4 +102,7 @@ func _can_drop_data(_p: Vector2, d) -> bool:
 	return pid == Game.pid and d is Dictionary and d.has("uids")
 
 func _drop_data(_p: Vector2, d) -> void:
+	if table.has_method("pin"):
+		table.drop_on_pile(zone, d)
+		return
 	Game.move([d.from] if d.get("heap", false) else d.uids, zone)

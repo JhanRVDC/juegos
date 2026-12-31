@@ -35,7 +35,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "riv", "red", "tes", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "riv", "red", "amano", "tes", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -735,6 +735,13 @@ func _net_engine(from: String, q: Dictionary) -> void:
 		_join_engine(from, q)
 	elif q.get("a", "") == "no":
 		_going = ""
+	elif q.get("a", "") == "arte" and kind == "xtable":
+		screen.by_hand.learn(q.get("one"))
+		# quien vuelva a entrar también tiene que verla
+		if hub:
+			if not hub.call.has("arts"):
+				hub.call["arts"] = []
+			hub.call.arts.append(q.get("one"))
 	elif q.get("a", "") == "inf" and str(q.get("to", "")) == Net.pid and _reports < 40:
 		_reports += 1
 		Motor.note("De %s, con la %s\n%s" % [Game.pname(from), str(q.get("v", "")).left(20), str(q.get("t", "")).left(30000)])
@@ -769,6 +776,8 @@ func _join_engine(from: String, q: Dictionary) -> void:
 	t.online = true
 	t.know(mine)
 	t.mats = q.looks
+	for one in q.get("arts", []) if q.get("arts") is Array else []:
+		t.by_hand.arts[str(one.get("o", {}).get("nombre", ""))] = one
 	# puede que la partida ya vaya por la mitad: entonces solo se vuelve a entrar
 	if str(q.get("gid", "")) == "":
 		l.text = "Leyendo tu mazo..."

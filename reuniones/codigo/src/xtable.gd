@@ -75,6 +75,8 @@ func _ready() -> void:
 	sort_b.visible = not watching
 	add_child(sort_b)
 	m.lost.connect(_cut)
+	by_hand.t = self
+	add_child(by_hand)
 	add_child(pool)
 	bar.z_index = 6
 	arrows.z_index = 4
@@ -105,6 +107,7 @@ func _ready() -> void:
 	m.event.connect(_on)
 
 var menu_b: Button
+var by_hand := XMano.new()
 func _menu() -> void:
 	UI.menu(self, [
 		[("✓ " if auto_pay else "    ") + Lang.x("Pagar el maná solo"), func(): auto_pay = not auto_pay],
@@ -114,6 +117,10 @@ func _menu() -> void:
 			pins.clear()
 			_repin()],
 		["Contar un fallo...", _complain],
+		"-",
+		["Crear fichas...", by_hand.tokens],
+		["A mano, con mi mesa", func(): by_hand.player_menu(Game.pid)],
+		"-",
 		["Volver a que me pregunte en todo", func(): m.act("PASS_PRIORITY_CANCEL_ALL_ACTIONS")],
 		"-",
 		["Salir" if watching else "Rendirse y salir", func():
@@ -202,6 +209,11 @@ func _take(k: String, d) -> void:
 				m.tell("chatJoin", [c, "", ""])
 		"GAME_INIT", "GAME_UPDATE":
 			_see(d)
+			# algo se ha movido a mano mientras pensaba: puede que ahora se pueda jugar otra cosa
+			if ask.get("k", "") == "GAME_SELECT" and not (ask.d.get("options") is Dictionary and (ask.d.options.has("possibleAttackers") or ask.d.options.has("possibleBlockers"))):
+				can = {}
+				for u in _playable():
+					can[u] = true
 		"GAME_UPDATE_AND_INFORM":
 			_see(d.get("gameView"))
 			if ask.is_empty() and not watching:
@@ -240,12 +252,20 @@ static func _flat(s: String) -> String:
 	s = Combat.rx(" ?\\[[0-9a-f]{3}\\]").sub(s, "", true)
 	return s.replace("\n", " ").replace("\u00a0", " ").replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").strip_edges()
 
+var _echo := -999
 func _log(d: Dictionary) -> void:
 	var t := _flat(str(d.get("message", "")))
 	if t == "" or Combat.rx("has (joined|reconnected|left)").search(t):
 		return
 	var who := str(d.get("username", d.get("userName", "")))
 	last_logs.append(t)
+	# lo hecho a mano ya se cuenta en su línea: la del motor diría lo mismo otra vez
+	if t.begins_with("A mano: "):
+		_echo = Time.get_ticks_msec()
+	elif Time.get_ticks_msec() - _echo < 500 and Combat.rx("^\\S.* (puts|creates|removes|moves|gains|loses|draws) ").search(t) and not t.contains("(source"):
+		if not t.contains(" creates "):
+			_echo = 0
+		return
 	if Lang.now == "es" and str(d.get("messageType", "")) != "TALK":
 		t = XEs.log(t)
 		if t == "":
@@ -482,7 +502,16 @@ func _card(c: Dictionary, p: String, z: String) -> Dictionary:
 	var pw := str(c.get("power", ""))
 	if ty.contains("CREATURE") or ty.contains("VEHICLE"):
 		k["vp"] = [pw, str(c.get("toughness", ""))]
-	if k.s == "":
+	if made and by_hand.arts.has(nm):
+		var f := by_hand.face(by_hand.arts[nm])
+		k.s = ""
+		k.n = f.n
+		k["x"] = f.x
+		if f.has("im"):
+			k["im"] = f.im
+		if f.has("imf"):
+			k["imf"] = true
+	elif k.s == "":
 		k["x"] = {"n": nm, "type": _type(c), "text": "\n".join(c.get("rules", []).map(func(r): return _flat(str(r)).replace("{this}", nm))), "p": pw if k.has("vp") else "", "t": str(c.get("toughness", "")) if k.has("vp") else "", "or": ""}
 	var cn := {}
 	for q in c.get("counters", []) if c.get("counters") is Array else []:
@@ -623,6 +652,7 @@ var kinds := {}              # tipos de criatura de mi mazo, con cuántas llevo
 
 ## Mis cartas salen con la edición que tengo en el mazo.
 func know(d: Dictionary) -> void:
+	by_hand.deck = d
 	for c in d.cards:
 		var k: Dictionary = Cards.db.get(c.id, {})
 		var ty: String = str(k.get("type", ""))
@@ -1480,7 +1510,7 @@ func card_click(v = null, _b = null, _c = null) -> void:
 		preview(v.data)
 
 func start_drag(v, _p = Vector2.ZERO):
-	if v.owner_pid == Game.pid and not watching and (v.zone in ["hand", "bf"] or v.zone == "cmd" and can.has(v.data.u)):
+	if v.owner_pid == Game.pid and not watching and (v.zone in ["hand", "bf", "gy", "ex"] or v.zone == "cmd" and can.has(v.data.u)):
 		var g := CardView.new()
 		g.setup(v.data, Game.pid, "hand")
 		g.modulate.a = 0.85
@@ -1490,15 +1520,33 @@ func start_drag(v, _p = Vector2.ZERO):
 	return null
 
 func _can_drop_data(_p: Vector2, d) -> bool: return d is Dictionary and d.has("uids")
-func _drop_data(_p: Vector2, d) -> void: _drop(d)
+func _drop_data(p: Vector2, d) -> void:
+	if p.y > size.y - 160 and d.get("zone", "") != "hand":
+		by_hand.order({"op": "mover", "ids": d.uids, "zona": "mano"})
+	else:
+		_drop(d)
+
+## Soltarla en un montón es moverla a mano.
+func drop_on_pile(zone: String, d: Dictionary) -> void:
+	if d.get("zone", "") == zone:
+		return
+	if zone == "lib":
+		UI.menu(self, [["Arriba de la biblioteca", func(): by_hand.order({"op": "mover", "ids": d.uids, "zona": "arriba"})], ["Al fondo de la biblioteca", func(): by_hand.order({"op": "mover", "ids": d.uids, "zona": "fondo"})]], get_global_mouse_position())
+	else:
+		by_hand.order({"op": "mover", "ids": d.uids, "zona": XMano.HERE[zone]})
+
 func _drop(d: Dictionary) -> void:
 	if d.get("zone", "") != "bf" and can.has(d.uids[0]):
 		_uuid(d.uids[0])
+	elif d.get("zone", "") in ["gy", "ex"]:
+		by_hand.order({"op": "mover", "ids": d.uids, "zona": "mesa"})
 func can_drop_card(_v, d, _p = null) -> bool: return d is Dictionary and d.has("uids")
 func drop_on_card(v, d, p = null) -> void:
 	if d.get("zone", "") == "hand" and v.zone == "hand":
 		if v.data.u != d.uids[0]:
 			_hand_to(d.uids[0], v.data.u)
+	elif v.zone == "hand":
+		by_hand.order({"op": "mover", "ids": d.uids, "zona": "mano"})
 	elif d.get("zone", "") == "bf" and v.owner_pid == Game.pid and v.zone == "bf":
 		var b: BoardView = boards[Game.pid]
 		b.drop_at(b.get_global_transform().affine_inverse() * (v.get_global_transform() * (p if p is Vector2 else v.size / 2)), d)
@@ -1509,10 +1557,17 @@ func card_double(_a = null, _b = null) -> void: pass
 func card_menu(v = null, _b = null) -> void:
 	if v is CardView:
 		preview(v.data)
-func pile_menu(p) -> void: browse(p.pid, p.zone, maxi(0, p.slot))
-func player_menu(p) -> void:
-	if can.has(p):
-		_uuid(p)
+		by_hand.card_menu(v.data, v.zone)
+func pile_menu(p) -> void:
+	if p.zone == "lib":
+		by_hand.player_menu(p.pid)
+	elif p.zone == "cmd":
+		var l: Array = Game.state(p.pid).zones.cmd
+		if l.size() > 0:
+			by_hand.card_menu(l[mini(maxi(0, p.slot), l.size() - 1)], "cmd")
+	else:
+		browse(p.pid, p.zone)
+func player_menu(p) -> void: by_hand.player_menu(p)
 func focus_on(p) -> void:
 	if can.has(p):
 		_uuid(p)
@@ -1552,6 +1607,9 @@ func browse(p: String, zone: String, _n := 0, _x := false) -> void:
 		cv.setup(c, p, "gy")
 		cv.place(Vector2.ZERO, b.custom_minimum_size, 0, false)
 		b.mouse_entered.connect(func(): preview(c))
+		b.gui_input.connect(func(e):
+			if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
+				by_hand.card_menu(c, zone))
 		b.pressed.connect(func():
 			if can.has(c.u):
 				UI.close(v)
