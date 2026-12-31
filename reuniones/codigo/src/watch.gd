@@ -15,6 +15,16 @@ var top := 0              # fase más avanzada de este turno
 var cache := {}
 var counts := {}          # por turno: hechizos y robos de cada jugador
 var combat_seen := false  # ya se ha atacado en este combate
+var declaring := {}   # atacando, y puede que falten atacantes
+
+## Ya están todos los atacantes: saltan los «cuando atacas».
+func declared() -> void:
+	if declaring.is_empty():
+		return
+	var to: String = declaring.to
+	declaring = {}
+	_fire("attack", Game.pid, {"you": true, "to": to})
+	updated.emit()
 var amt := 0
 var born := ""
 var strikers := {}         # atacante -> a quién, hasta que se cuente su daño
@@ -61,6 +71,7 @@ func reset() -> void:
 	counts = {}
 	fired = {}
 	combat_seen = false
+	declaring = {}
 	updated.emit()
 
 func snapshot() -> Dictionary:
@@ -741,7 +752,11 @@ func happened(who: String, e: Dictionary) -> void:
 					strikers[c.u] = e.get("to", "")
 				counts["attacked"] = 1
 			if not combat_seen:
-				_fire("attack", who, {"you": true, "to": e.get("to", "")})
+				# «cuando atacas» espera a que estén todos los atacantes, para poder elegir entre ellos
+				if mine and Game.me.mode != "manual" and Game.me.zones.bf.any(func(s): return triggers(s).any(func(t): return t.evs.any(func(v): return v.has("you") and v.e == "attack"))):
+					declaring = {"to": e.get("to", "")}
+				else:
+					_fire("attack", who, {"you": true, "to": e.get("to", "")})
 			if e.get("to", "") == Game.pid and not combat_seen:
 				_fire("attacked", who, {"n": e.get("cards", []).size()})
 			combat_seen = true
@@ -810,6 +825,8 @@ func _match(ev: Dictionary, kind: String, who: String, d: Dictionary, s: Diction
 		if kind != "attack" or not d.has("c") or int(d.get("n", 0)) != 1 or who != Game.pid:
 			return false
 		return s.u == d.c.u if ev.self else (s.get("a", "") == d.c.u if ev.worn else _fits(ev.f, d.c, who, s))
+	if kind == "enter" and d.has("c") and d.c.get("t", false) and Combat.text(s).contains(" enters untapped"):
+		return false
 	if ev.has("from") and d.has("c"):
 		var z := str(d.c.get("from", ""))
 		if z == "" or (z == "hand" if ev.from == "!hand" else z != ev.from):
@@ -956,8 +973,10 @@ func table_moved() -> void:
 				_through(maxi(from, top) + 1, now.phase, now.active)
 		top = maxi(top, now.phase)
 		combat_seen = false
+		declaring = {}
 	else:
 		combat_seen = false
+		declaring = {}
 		if natural and from < 2:
 			_take_draw()
 		var old: Array = pend.filter(func(p): return p.missed)

@@ -140,7 +140,7 @@ func add(c: Dictionary) -> Dictionary:
 		"id": c.id, "n": c.get("name", "?"), "type": c.get("type_line", ""),
 		"mana": c.get("mana_cost", ""), "cmc": c.get("cmc", 0), "ci": c.get("color_identity", []),
 		"leg": c.get("legalities", {}).get("commander", ""), "faces": [], "tk": [], "lang": c.get("lang", "en"),
-		"pn": c.get("printed_name", ""), "rk": int(c.get("edhrec_rank", 0) if c.get("edhrec_rank") != null else 0), "tok": c.get("layout", "") in ["token", "double_faced_token", "emblem"],
+		"pn": c.get("printed_name", ""), "set": c.get("set", ""), "cn": c.get("collector_number", ""), "lay": c.get("layout", ""), "rk": int(c.get("edhrec_rank", 0) if c.get("edhrec_rank") != null else 0), "tok": c.get("layout", "") in ["token", "double_faced_token", "emblem"],
 	}
 	var two: bool = c.has("card_faces") and c.card_faces.size() > 1 and c.card_faces[0].has("image_uris")
 	if two:

@@ -43,6 +43,12 @@ const RULES := [
 	["d_kindpump", "it gets \\+1/\\+0 until end of turn for each other attacking creature that shares a creature type with it"],
 	["d_cmdin", "you may put a commander you own from the command zone onto the battlefield"],
 	["d_opps", "(?:it|~) deals that much damage to each other opponent"],
+	["d_theytap", "(?:they|that player|its controller|its owner) may tap that (?:permanent|creature|artifact)"],
+	["d_exborn", "exile it(?= and put an? \\+1/\\+1 counter)"],
+	["d_kindred", "choose a creature type\\. destroy all creatures that aren't of the chosen type"],
+	["d_alsotype", "that creature is an? ([a-z]+) in addition to its other types"],
+	["d_eachnon", "each non-?([a-z]+) creature gets -(x|\\d+)/-(x|\\d+) until end of turn"],
+	["d_destif", "destroy all other creatures if its power is exactly (\\d+)"],
 	["d_onebott", "put one of them into your hand, put one of them on the bottom of your library, and exile one of them"],
 ]
 
@@ -52,6 +58,51 @@ static func word(w: String) -> int:
 static func run(r, k: String, m: PackedStringArray) -> bool:
 	var key := Game._turn_key()
 	match k:
+		"d_theytap":
+			var f := Game.find_any(str(r.born))
+			r.did = false
+			if not f.is_empty() and not f[1].get("t", false) and f[0] != Game.pid:
+				var v = await Game.ask_other(f[0], "tap", {"u": str(r.born), "src": {"s": r.src.get("s", ""), "n": r.src.get("n", "")}})
+				if v == null:
+					v = await r._pick_one(Lang.x("¿%s gira %s?") % [Game.pname(f[0]), Cards.display_name(f[1].s, f[1].n)], [Lang.x("Sí, la gira")], true, "No la gira") != ""
+				r.did = v
+		"d_exborn":
+			for p in Game.players():
+				if Game.state(p).get("zones", {}).get("gy", []).any(func(c): return c.u == str(r.born)):
+					r._send(p, {"act": "exgy", "u": [str(r.born)]})
+		"d_kindred":
+			var st := {"k": "", "open": true}
+			var had: Array = r.t.get_children()
+			r.t._kin_dialog("¿Qué tipo de criatura eliges?", func(x): st.k = str(x))
+			var box: Array = r.t.get_children().filter(func(c): return not had.has(c))
+			while st.k == "" and box.any(func(c): return is_instance_valid(c) and not c.is_queued_for_deletion()):
+				await r.get_tree().process_frame
+			if st.k != "":
+				Game.say("elige %s." % Kin.shown(st.k))
+				for p in Game.players():
+					var u: Array = Game.state(p).get("zones", {}).get("bf", []).filter(func(c): return Game.is_creature(c) and not Watch._types(c).to_lower().contains(st.k.to_lower()) and not Watch._types(c).contains("Changeling") and not Combat.has(c, "indestructible")).map(func(c): return c.u)
+					if u.size() > 0:
+						r._send(p, {"act": "gy", "u": u})
+		"d_alsotype":
+			for x in r.last:
+				r._send(x[0], {"act": "aty", "u": [x[1].u], "ty": m[1].capitalize(), "perm": true})
+		"d_eachnon":
+			var n: int = await r._x() if m[2] == "x" else int(m[2])
+			if n > 0:
+				for x in r._table("creature"):
+					if Watch._types(x[1]).to_lower().contains(m[1]):
+						continue
+					if Combat.pt(x[1]).y <= n:
+						r._send(x[0], {"act": "gy", "u": [x[1].u]})
+					elif x[0] == Game.pid:
+						Game.grant([x[1].u], -n, -n, [], false)
+		"d_destif":
+			var f := Game.find(str(r.src.get("u", "")))
+			if not f.is_empty() and Combat.pt(f[2]).x == int(m[1]):
+				for p in Game.players():
+					var u: Array = Game.state(p).get("zones", {}).get("bf", []).filter(func(c): return Game.is_creature(c) and c.u != f[2].u and not Combat.has(c, "indestructible")).map(func(c): return c.u)
+					if u.size() > 0:
+						r._send(p, {"act": "gy", "u": u})
 		"d_noatk":
 			for p in Game.players():
 				if p != Game.pid or not m[0].contains("opponents"):
@@ -301,7 +352,7 @@ static func run(r, k: String, m: PackedStringArray) -> bool:
 		"d_giveq":
 			var l: Array = []
 			if m[1] in ["~", "it", "that creature"]:
-				l = r.last if m[1] != "~" and r.last.size() > 0 else r._me().map(func(u): return [Game.pid, Game.find(u)[2]])
+				l = [] if m[1] != "~" and r.missed else r.last if m[1] != "~" and r.last.size() > 0 else r._me().map(func(u): return [Game.pid, Game.find(u)[2]])
 			elif m[1].ends_with("you control") and not m[1].begins_with("target"):
 				l = Game.me.zones.bf.filter(func(c): return Watch._types(c).contains("Land") if m[1].begins_with("lands") else Game.is_creature(c)).map(func(c): return [Game.pid, c])
 			else:

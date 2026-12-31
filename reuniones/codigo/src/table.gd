@@ -88,6 +88,14 @@ func _ready() -> void:
 	add_child(hand_drop)
 	hand_box.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(hand_box)
+	sort_btn = UI.button("Ordenar", _sort_hand)
+	_slim(sort_btn)
+	sort_btn.add_theme_stylebox_override("normal", UI.box(UI.RAISED, 5, 10))
+	sort_btn.tooltip_text = "Ordena tu mano de un clic (tecla O). Con clic derecho eliges cómo y si quieres que se ordene sola al robar"
+	sort_btn.gui_input.connect(func(e):
+		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
+			_sort_menu())
+	add_child(sort_btn)
 
 	view_btn = UI.button("", _view_menu)
 	view_btn.focus_mode = FOCUS_NONE
@@ -192,6 +200,11 @@ func _ready() -> void:
 		arrows.queue_redraw())
 	Game.revealed.connect(_revealed)
 	Game.asked.connect(_asked)
+	Game.commander_gone.connect(_chief)
+	Game.starved.connect(_starve)
+	Game.quizzed.connect(_quiz)
+	Game.attack_closing.connect(_close_attack)
+	Watch.updated.connect(_ask_more)
 	Watch.updated.connect(refresh)
 	for l in Game.log_lines:
 		_log(l)
@@ -348,7 +361,9 @@ func refresh() -> void:
 	_rect(quick, Rect2(8, size.y - hand_h + 8, 120, hand_h - 18))
 	_rect(mana, Rect2(134, size.y - hand_h + 8, 112, hand_h - 18))
 	mana.queue_redraw()
-	_rect(hand_box, Rect2(250, size.y - hand_h, main_w - 250, hand_h))
+	_rect(hand_box, Rect2(338, size.y - hand_h, main_w - 338, hand_h))
+	sort_btn.visible = Game.me.zones.hand.size() > 1
+	_rect(sort_btn, Rect2(252, size.y - hand_h + 8, 90, 32))
 	_rect(pile, Rect2(main_w - 330, 40, 326, size.y - hand_h - 50))
 	pile.sync()
 	_rect(side_bg, Rect2(main_w + 1, 4, SIDE - 5, size.y - 8))
@@ -384,8 +399,60 @@ func _bar() -> void:
 	for k in ["font_color", "font_hover_color"]:
 		easy_btn.add_theme_color_override(k, UI.on_accent() if ez else UI.SOFT.lightened(0.25))
 
+## Ordenar la mano: por coste, por tipo o por color, con las tierras siempre delante.
+var sort_btn: Button
+const SORTS := [["cost", "Por coste"], ["type", "Por tipo"], ["color", "Por color"]]
+
+func _sort_key(c: Dictionary, how: String) -> Array:
+	var k: Dictionary = Cards.db.get(c.s, {})
+	var ty: String = str(k.get("type", "")).split("//")[0]
+	var land := 0 if ty.contains("Land") else 1
+	var cmc := float(k.get("cmc", 0))
+	var first := 0
+	if how == "type":
+		var l := ["Creature", "Planeswalker", "Battle", "Artifact", "Enchantment", "Instant", "Sorcery"]
+		first = l.size()
+		for i in l.size():
+			if ty.contains(l[i]):
+				first = i
+				break
+	elif how == "color":
+		var mana := str(k.get("mana", "")).split("//")[0]
+		var on: Array = ["W", "U", "B", "R", "G"].filter(func(x): return mana.contains(x))
+		first = 6 if on.is_empty() else (5 if on.size() > 1 else "WUBRG".find(on[0]))
+	return [land, first, cmc, str(c.n)]
+
+func _sorted(a: Array) -> Array:
+	var how: String = Game.profile.get("hsort", "cost")
+	var l: Array = a.map(func(c): return [_sort_key(c, how), c])
+	l.sort_custom(func(x, y):
+		for i in 4:
+			if x[0][i] != y[0][i]:
+				return x[0][i] < y[0][i]
+		return x[1].u < y[1].u)
+	return l.map(func(x): return x[1])
+
+func _sort_hand() -> void:
+	Game.me.zones.hand.assign(_sorted(Game.me.zones.hand))
+	_hand()
+
+func _sort_menu() -> void:
+	var now: String = Game.profile.get("hsort", "cost")
+	var it: Array = SORTS.map(func(s): return [("✓ " if s[0] == now else "    ") + Lang.x(s[1]), func():
+		Game.profile["hsort"] = s[0]
+		Game.save_profile()
+		_sort_hand()])
+	it.append("-")
+	it.append([("✓ " if Game.profile.get("hauto", false) else "    ") + Lang.x("Ordenarla sola al robar"), func():
+		Game.profile["hauto"] = not Game.profile.get("hauto", false)
+		Game.save_profile()
+		_sort_hand()])
+	UI.menu(self, it, get_global_mouse_position())
+
 func _hand() -> void:
 	var a: Array = Game.me.zones.hand
+	if Game.profile.get("hauto", false) and hand.size() > 0 and a.any(func(c): return not hand.has(c.u)):
+		a.assign(_sorted(a))
 	var h := hand_box.size.y - 26
 	var w := h / CardView.RATIO
 	var step := w + 4
@@ -717,6 +784,118 @@ func _way(c: Dictionary, from: String) -> Dictionary:
 	return st.v
 
 ## Una pregunta de sí o no, y espera la respuesta.
+## Tu comandante se ha ido de la mesa: vuelve a la zona de mando si quieres.
+var _home := {}
+
+func _chief(u: String, zone: String) -> void:
+	# un parpadeo lo devuelve solo, así que se espera a que acabe lo que lo ha movido
+	await get_tree().create_timer(.35).timeout
+	while is_inside_tree() and resolving:
+		await get_tree().process_frame
+	var f := Game.find(u)
+	if not is_inside_tree() or f.is_empty() or f[0] != zone:
+		return
+	if not _home.get(u, false):
+		var tax: int = maxi(int(Game.me.tax.get(u, 0)), int(Game.me.get("cc", {}).get(u, 0))) * 2
+		var v := UI.dialog(self, "Tu comandante", 520, false)
+		var st := {"done": false, "v": 0}
+		var l := UI.label(Lang.x("%s va a %s. ¿Lo mandas a la zona de mando? Volver a lanzarlo costará %d más.") % [Cards.display_name(f[2].s, f[2].n), Lang.x(Game.ZONES[zone]), tax], 18)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(l)
+		for b in [["A la zona de mando", 1], ["Siempre a la zona de mando", 2], ["Dejarlo ahí", 0]]:
+			v.add_child(UI.button(b[0], func():
+				st.v = b[1]
+				st.done = true
+				UI.close(v), b[1] == 1))
+		while is_instance_valid(v) and v.is_inside_tree() and not st.done:
+			await get_tree().process_frame
+		if st.v == 0 or not is_inside_tree():
+			return
+		if st.v == 2:
+			_home[u] = true
+	f = Game.find(u)
+	if not f.is_empty() and f[0] == zone:
+		Game.move([u], "cmd")
+
+## Una carta de otro me deja pagar o girar algo para que no pase lo suyo.
+func _quiz(from: String, e: Dictionary) -> void:
+	var src: Dictionary = e.get("src", {})
+	var nm := Cards.display_name(str(src.get("s", "")), str(src.get("n", "")))
+	var f := Game.find(str(e.get("u", "")))
+	var cost := str(e.get("cost", ""))
+	var q: String
+	var ok := Lang.x("Pagar")
+	if e.what == "tap":
+		if f.is_empty() or f[0] != "bf" or f[2].t:
+			Game.event({"t": "quizr", "to": from, "id": e.id, "v": false})
+			return
+		q = Lang.x("¿Giras %s? Si no, %s se lleva lo que dice la carta.") % [Cards.display_name(f[2].s, f[2].n), Game.pname(from)]
+		ok = Lang.x("Girarla")
+	else:
+		q = Lang.x("¿Pagas %s? Si no, %s se lleva lo que dice la carta.") % [cost.replace(" life", " vidas").to_upper() if cost.contains("{") else cost.replace(" life", " vidas"), Game.pname(from)]
+	var yes := await ask_yes(Lang.x("%s usa %s") % [Game.pname(from), nm], q, ok, Lang.x("No"))
+	if yes:
+		if e.what == "tap":
+			Game.edit([f[2].u], func(c): c.t = true, "gira %s.")
+		elif cost.contains("{"):
+			Game.mark()
+			Purse.owe(cost, 0, src, true)
+			Game._commit()
+		else:
+			Game.set_life(int(Game.me.life) - int(cost))
+	Game.event({"t": "quizr", "to": from, "id": e.id, "v": yes})
+
+var _more_box: PanelContainer
+
+## Al atacar con algo tuyo que diga «cuando atacas»: ¿falta alguien?
+func _ask_more() -> void:
+	if Watch.declaring.is_empty():
+		if is_instance_valid(_more_box):
+			_more_box.queue_free()
+		_more_box = null
+		return
+	if not is_instance_valid(_more_box):
+		_more_box = PanelContainer.new()
+		_more_box.z_index = 5
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 10)
+		_more_box.add_child(h)
+		h.add_child(UI.label("¿Atacas con alguien más?", 18))
+		h.add_child(UI.button("Ya están todos", Watch.declared, true))
+		add_child(_more_box)
+		_more_box.reset_size()
+	_more_box.position = Vector2(hand_box.position.x + (hand_box.size.x - _more_box.size.x) / 2, hand_box.position.y - _more_box.size.y - 6)
+	# si ya no queda nadie que pueda, no se pregunta
+	var left: bool = Game.me.zones.bf.any(func(c): return Game.is_creature(c) and not c.t and not c.has("atk") and not Extra.barred(c, "attack") and not Combat.has(c, "defender"))
+	if not left:
+		Watch.declared.call_deferred()
+
+func _close_attack(then: Callable) -> void:
+	Watch.declared()
+	if Game.me.mode != "auto":
+		if Watch.pend.is_empty():
+			then.call()
+		else:
+			show_toast("Resuelve primero lo que salta al atacar y vuelve a pulsar")
+		return
+	var since := Time.get_ticks_msec()
+	var limit := since + 4000
+	while is_inside_tree() and Time.get_ticks_msec() - since < 600:
+		if resolving or _auto_on or not Game.me.get("stack", []).is_empty() or not Watch.pend.is_empty() and Time.get_ticks_msec() < limit:
+			since = Time.get_ticks_msec()
+		await get_tree().process_frame
+	if is_inside_tree():
+		then.call()
+
+## Un planeswalker sin lealtad va al cementerio cuando termina su habilidad.
+func _starve(u: String) -> void:
+	await get_tree().create_timer(.35).timeout
+	while is_inside_tree() and (resolving or not Game.me.get("stack", []).is_empty()):
+		await get_tree().process_frame
+	var f := Game.find(u)
+	if is_inside_tree() and not f.is_empty() and f[0] == "bf" and int(f[2].get("c", {}).get("lealtad", 0)) <= 0 and Watch._types(f[2]).contains("Planeswalker") and not Game.is_creature(f[2]):
+		Game.move([u], "gy")
+
 func ask_yes(title: String, text: String, yes: String, no: String) -> bool:
 	var v := UI.dialog(self, title, 520, false)
 	var st := {"done": false, "v": false}
@@ -830,7 +1009,10 @@ func _times() -> int:
 func _bestow(u: String, noun: String) -> void:
 	var r := Resolver.new(self)
 	add_child(r)
-	var to := await r.cards("¿A quién se lo anexas?", r._table(noun).filter(func(x): return x[1].u != u))
+	var can: Array = r._table(noun).filter(func(x): return x[1].u != u)
+	var hit: Array = can.filter(func(x): return x[1].u == _onto)
+	_onto = ""
+	var to: Array = hit if hit.size() > 0 else await r.cards("¿A quién se lo anexas?", can)
 	r.queue_free()
 	if to.size() > 0:
 		Game.attach([u], to[0][1].u)
@@ -1134,6 +1316,9 @@ func _type(uid: String) -> String:
 func can_drop_card(v: CardView, d, _p: Vector2) -> bool:
 	return d is Dictionary and d.has("uids") and v.zone in ["bf", "hand"] and not d.uids.has(v.data.u)
 
+## Carta sobre la que se ha soltado un aura: no hace falta volver a preguntar.
+var _onto := ""
+
 func drop_on_card(v: CardView, d: Dictionary, p: Vector2) -> void:
 	if v.zone == "hand":
 		Game.move(d.uids, "hand", {"index": hand_index(v.position.x + p.x, d.uids)})
@@ -1150,6 +1335,12 @@ func drop_on_card(v: CardView, d: Dictionary, p: Vector2) -> void:
 		UI.menu(self, it, get_global_mouse_position())
 		return
 	var ty := _type(d.uids[0])
+	if d.zone in ["hand", "cmd"] and d.uids.size() == 1:
+		_onto = host if ty.contains("Aura") else ""
+		var b0: BoardView = boards[Game.pid]
+		await b0.drop_at(b0.get_global_transform().affine_inverse() * get_global_mouse_position(), d)
+		_onto = ""
+		return
 	if ty.contains("Aura") or ty.contains("Equipment") or ty.contains("Fortification"):
 		Game.attach(d.uids, host)
 	else:
@@ -2486,6 +2677,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		KEY_E:
 			if is_instance_valid(hovered) and not hovered.hide_face:
 				explain(hovered.data)
+		KEY_O:
+			_sort_hand()
 		KEY_N:
 			if Game.table.active != Game.pid:
 				_toggle_easy()

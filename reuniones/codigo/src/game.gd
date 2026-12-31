@@ -10,6 +10,10 @@ signal notice(text: String)
 signal my_turn
 signal entering(uid: String, how: Dictionary)   # entra girada, salvo que se haga algo
 signal arrow(data: Dictionary)
+signal commander_gone(uid: String, zone: String)   # se ha ido de la mesa o ha caído en cementerio o exilio
+signal quizzed(from: String, e: Dictionary)   # otro me pregunta si pago, si giro...
+signal attack_closing(then: Callable)   # se sale del combate sin haber dicho que ya están todos
+signal starved(uid: String)   # planeswalker sin lealtad
 signal revealed(data: Dictionary)
 signal glow(from: String, uid: String)
 signal deck_offered(from: String, deck: Dictionary)
@@ -240,6 +244,22 @@ func is_bot(p: String) -> bool:
 func tell(to: String, d: Dictionary, kind := "do") -> void:
 	event({"t": kind, "to": to}.merged(d))
 
+## Respuestas de los demás a lo que les he preguntado.
+var answers := {}
+
+## Le pregunta algo a otro y espera. null si no contesta.
+func ask_other(to: String, what: String, more: Dictionary) -> Variant:
+	var id := new_id()
+	event({"t": "quiz", "to": to, "id": id, "what": what}.merged(more))
+	var until := Time.get_ticks_msec() + (6000 if is_bot(to) else 60000)
+	while not answers.has(id) and Time.get_ticks_msec() < until and is_inside_tree():
+		await get_tree().process_frame
+	if not answers.has(id):
+		return null
+	var v: bool = answers[id]
+	answers.erase(id)
+	return v
+
 ## Cumple lo que pide una carta de otro.
 func obey(e: Dictionary) -> void:
 	var mine := func(l: Array): return l.filter(func(u): return not find(u).is_empty() and find(u)[0] == "bf")
@@ -300,6 +320,13 @@ func obey(e: Dictionary) -> void:
 			edit(mine.call(e.u), func(c): c["ma"] = _turn_key())
 		"hurt":
 			for u in mine.call(e.u):
+				var pw := find(u)
+				if not pw.is_empty() and Watch._types(pw[2]).contains("Planeswalker") and not is_creature(pw[2]):
+					var left := int(pw[2].get("c", {}).get("lealtad", 0)) - int(e.get("n", 0))
+					counter([u], "lealtad", -int(e.get("n", 0)))
+					if left <= 0:
+						move([u], "gy")
+					continue
 				if self == Game and not find(u).is_empty():
 					W._fire("hurt", pid, {"c": _pub(find(u)[2]), "n": int(e.get("n", 0))})
 		"blocked":
@@ -926,6 +953,12 @@ func _event(from: String, e: Dictionary) -> void:
 		"ask", "do", "done":
 			if e.to == pid:
 				asked.emit(from, e)
+		"quiz":
+			if e.to == pid:
+				quizzed.emit(from, e)
+		"quizr":
+			if e.to == pid:
+				answers[str(e.id)] = bool(e.v)
 		"reveal":
 			if e.get("to", pid) == pid:
 				e["from"] = from
@@ -1396,6 +1429,7 @@ func move(uids: Array, zone: String, o := {}) -> void:
 	var ev := {"cast": [], "land": [], "enter": [], "sac": [], "dies": [], "leave": [], "discard": [], "togy": [], "fromgy": []}
 	var milled := false
 	var acts := {}
+	var chief: Array = []
 	var from_zone := ""
 	var paid: Array = []   # lo que se lanza o se juega, para el maná
 	for uid in uids:
@@ -1482,6 +1516,8 @@ func move(uids: Array, zone: String, o := {}) -> void:
 				me.zones[zone].append(k)
 		if o.get("spell", false) and src in ["hand", "cmd"]:
 			paid.append([k, src])
+		if k.get("cm", false) and src != zone and (zone in ["gy", "ex"] and not src in ["gy", "ex"] or src == "bf" and zone in ["hand", "lib"]):
+			chief.append(k.u)
 		if src == "gy" and zone != "gy":
 			ev.fromgy.append(_pub(k))
 		if zone == "gy" and src != "bf" and src != "gy" and not o.get("spell", false):
@@ -1541,10 +1577,23 @@ func move(uids: Array, zone: String, o := {}) -> void:
 	for k in ["enter", "sac", "dies", "leave", "discard", "togy", "fromgy"]:
 		if ev[k].size() > 0:
 			sig({"e": k, "cards": ev[k], "lib": milled})
+	for u in chief:
+		if self != Game:
+			move([u], "cmd")
+		elif me.get("mode", "") != "manual":
+			commander_gone.emit(u, zone)
 
 ## Coloca cartas a mano en tu mesa: at va de 0 a 1 en cada eje.
 # Colocar a mano es libre: "px" y "py" van de 0 a 1 en el tapete, y nadie mueve lo demás.
 const STEP := 0.118
+
+## Instantáneos y conjuros: nunca se quedan en la mesa.
+func is_spell(u: String) -> bool:
+	var f := find(u)
+	if f.is_empty() or f[2].get("fd", false):
+		return false
+	var ty: String = str(Cards.db.get(f[2].s, {}).get("type", "")).split("//")[0]
+	return ty.contains("Instant") or ty.contains("Sorcery")
 
 func by_hand() -> bool:
 	return me.zones.bf.any(func(c): return c.has("px") and not c.has("a"))
@@ -1858,6 +1907,9 @@ func counter(uids: Array, kind: String, d: int) -> void:
 			c.c[kind] = v
 	edit(uids, fn)
 	act("counter", uids.size())
+	if kind == "lealtad" and d < 0 and self == Game and me.get("mode", "") != "manual":
+		for u in uids:
+			starved.emit(u)
 	if kind == "nivel" and d > 0:
 		for u in uids:
 			var f := find(u)
@@ -2107,6 +2159,9 @@ func set_phase(i: int) -> void:
 		elif not Purse._said().contains("additional combat"):
 			notice.emit("Ya has tenido tu combate este turno")
 			return
+	if self == Game and i != 4 and not W.declaring.is_empty():
+		attack_closing.emit(set_phase.bind(i))
+		return
 	if i != 4 and int(table.phase) == 4 and table.active == pid:
 		_strike_people()
 	var again := i == int(table.phase) and i in [1, 4, 6] or i < int(table.phase) and i in [1, 4]
@@ -2142,6 +2197,9 @@ func next_phase() -> void:
 func pass_turn() -> void:
 	if not table.on or not can_turn():
 		notice.emit("Es el turno de %s." % pname(table.active))
+		return
+	if self == Game and table.active == pid and not W.declaring.is_empty():
+		attack_closing.emit(pass_turn)
 		return
 	if table.active == pid:
 		if int(table.phase) == 4:

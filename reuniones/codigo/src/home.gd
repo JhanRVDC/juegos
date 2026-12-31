@@ -1,7 +1,7 @@
 extends Control
 ## Portada: secciones arriba y mosaico de casillas grandes con el arte de tus mazos.
 
-const TABS := ["Jugar", "Mazos", "Tu mesa", "Ajustes", "Ayuda"]
+const TABS := ["Jugar", "Mazos", "Tu mesa", "Ajustes", "Ayuda", "Betas"]
 static var tab := 0
 var main: Control
 var arts: Array = []      # ilustraciones de los comandantes, la del último mazo primero
@@ -131,7 +131,7 @@ func go(i: int, move := true) -> void:
 		c.queue_free()
 	for k in tabs.size():
 		tabs[k].add_theme_color_override("font_color", UI.TEXT if k == i else UI.SOFT)
-	[_play, _decks, _table, _settings, _help][i].call()
+	[_play, _decks, _table, _settings, _help, _betas][i].call()
 	_place()
 	_under.call_deferred(move)
 	if move and dir != 0:
@@ -295,6 +295,41 @@ func _settings() -> void:
 		var c := Cell.new(l[i][0], l[i][1], "", l[i][3])
 		c.value = str(l[i][2])
 		_put(c, (i % 4) * 3, (i / 4) * 3, 3, 3)
+
+## Lo que aún se está probando. Nada de esto cambia el resto del juego.
+func _betas() -> void:
+	var got := Motor.installed()
+	var a := Cell.new("Mesa con el motor de XMage", "Todas las reglas las hace el motor. De momento, solo contra la IA" if got else "Descarga el motor para probarla: unos 140 MB, una sola vez", _art(0), func(): pass)
+	a.value = Lang.x("Jugar" if got else "Descargar")
+	_put(a, 0, 0, 6, 3)
+	a.pressed.connect(func():
+		if Motor.installed():
+			main.solo_dialog(false, true)
+			return
+		var e := await Motor.install(func(t, k): if is_instance_valid(a):
+			a.value = "%d %%" % int(k * 100)
+			a.sub = t
+			a.queue_redraw())
+		if e != "":
+			var v := UI.dialog(main, "No se ha descargado", 460)
+			var l := UI.label(e, 18)
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			v.add_child(l)
+		if is_instance_valid(self) and tab == 5:
+			go(5, false))
+	_put(Cell.new("Copiar el informe del motor", "Si no arranca o una carta hace algo raro, pégaselo a Jano", "", func():
+		DisplayServer.clipboard_set("Reuniones Mágicas %s, motor\n%s" % [Boot.VERSION, Motor.diary()])
+		var v := UI.dialog(main, "Informe copiado", 460)
+		v.add_child(UI.label("Ya lo tienes en el portapapeles.", 18))), 0, 3, 6, 3)
+	var c := Cell.new("Qué es esto", "", "", Callable())
+	_put(c, 6, 0, 6, 6)
+	var t := UI.label("La versión 2.0 usará XMage, un motor de Magic de código abierto con decenas de miles de cartas programadas. Aquí puedes probarlo antes.\n\nYa va: triggers, pila, combate, objetivos, pago de maná automático e IA.\n\nTodavía no: jugar con amigos, mover cartas a mano, el daño de comandante a la vista y las repeticiones. Parte de los avisos sale en inglés.\n\nLa mesa de siempre sigue igual en Jugar.\n\nXMage y Playmat son de sus autores, con licencia MIT.", 18)
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t.set_anchors_preset(PRESET_FULL_RECT)
+	t.offset_left = 22
+	t.offset_right = -22
+	t.offset_top = 62
+	c.add_child(t)
 
 func _help() -> void:
 	_put(Cell.new("Cómo se maneja", "Ratón, teclado y clic derecho", _art(1), func(): load("res://src/table.gd").help_on(main)), 0, 0, 4, 2)

@@ -33,7 +33,7 @@ static func parse(t: String) -> Array:
 			continue
 		for s in line.split("."):
 			s = s.strip_edges()
-			s = s.replace("you, planeswalkers you control, and other creatures you control", "other creatures you control")
+			s = s.replace("you, planeswalkers you control, and other creatures you control", "other creatures you control").replace("creatures and planeswalkers you control", "creatures you control")
 			if s.ends_with(" during your turn"):
 				s = "during your turn, " + s.trim_suffix(" during your turn")
 			var own_turn := s.begins_with("during your turn, ") or s.begins_with("as long as it's your turn, ")
@@ -64,7 +64,7 @@ static func parse(t: String) -> Array:
 				s = s.replace(co.get_string(0), "").strip_edges()
 				var on_host := Combat.rx("^(equipped|enchanted) creature is").search(co.get_string(1))
 				s = Combat.rx("^it (?=gets|has)").sub(s, on_host.get_string(1) + " creature " if on_host else "~ ")
-			if s.contains("until") or s.contains("as long as") and not s.begins_with("as long as it's your turn") or s.contains("if ") or s.contains("attacking") and not s.begins_with("attacking creatures you control") or s.contains("during") and not s.begins_with("during your turn, "):
+			if s.contains("until") or s.contains("as long as") and not s.begins_with("as long as it's your turn") or s.contains("if ") or s.contains("attacking") and Combat.rx("^(other )?attacking [a-z]+s you control ").search(s) == null or s.contains("during") and not s.begins_with("during your turn, "):
 				continue
 			var e := {"p": 0, "t": 0, "kw": [], "other": false, "need": []}
 			if own_turn:

@@ -824,6 +824,8 @@ func do_eff(e: Dictionary) -> void:
 
 func _event(from: String, e: Dictionary) -> void:
 	super(from, e)
+	if e.t == "quiz" and e.to == pid:
+		_answer(from, e)
 	if e.t == "sig" and e.s.get("e", "") == "attack" and from != pid:
 		var hit := str(e.s.get("to", ""))
 		beaten[hit] = int(beaten.get(hit, 0)) + 1
@@ -835,6 +837,37 @@ func _event(from: String, e: Dictionary) -> void:
 		for c in e.s.cards:
 			if not hits.has(c.u):
 				hits.append(c.u)
+
+## Me preguntan si pago o si giro algo para evitar lo que hace la carta de otro.
+func _answer(from: String, e: Dictionary) -> void:
+	await get_tree().create_timer(.5).timeout
+	var yes := false
+	match str(e.what):
+		"pay":
+			var cost := str(e.cost)
+			if cost.ends_with(" life"):
+				yes = int(me.life) - int(cost) > 25
+				if yes:
+					obey({"act": "life", "n": -int(cost)})
+			else:
+				var use = pay_plan(cost.to_upper())
+				# solo si le sobra: en su turno prefiere guardarse el maná para jugar
+				yes = use != null and (sources().size() - use.size() >= 3 or table.active != pid or int(table.phase) >= 5)
+				if yes:
+					pay(use)
+		"tap":
+			var f := find(str(e.u))
+			if not f.is_empty() and f[0] == "bf" and not f[2].get("t", false):
+				var foe := 0
+				for c in others.get(from, {}).get("zones", {}).get("bf", []):
+					if is_creature(c):
+						foe += maxi(0, Combat.pt(c, others[from].zones.bf).x)
+				# la deja derecha si le hace falta para bloquear, o si da maná
+				yes = is_creature(f[2]) and foe * 3 < int(me.life)
+				if yes:
+					edit([f[2].u], func(c): c.t = true)
+					say("gira %s." % tag(f[2]))
+	event({"t": "quizr", "to": from, "id": e.id, "v": yes})
 
 func _order(from: String, e: Dictionary) -> void:
 	match e.t:

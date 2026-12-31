@@ -34,7 +34,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -362,14 +362,14 @@ func _clean_name(t: String) -> String:
 # ---------------------------------------------------------------- contra la IA
 
 ## quick: con lo mismo de la última vez, sin tocar nada.
-func solo_dialog(quick := false) -> void:
+func solo_dialog(quick := false, engine := false) -> void:
 	var decks := Cards.list_decks()
 	if decks.is_empty():
 		deck_editor({}, func(_d):
 			home()
 			solo_dialog(quick))
 		return
-	var v := UI.dialog(self, "Jugar contra la IA", 620)
+	var v := UI.dialog(self, "Contra la IA, con el motor de XMage" if engine else "Jugar contra la IA", 620)
 	var g := GridContainer.new()
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 18)
@@ -398,6 +398,13 @@ func solo_dialog(quick := false) -> void:
 	var om: OptionButton = opt.call("Modo de juego", ["Automático", "Con avisos", "Manual"], modes.find(Game.profile.get("mode", "ayudas")))
 	var os: OptionButton = opt.call("Ritmo", ["Tranquilo", "Normal", "Rápido"], int(pf.get("s", 1)))
 	var msg := UI.label("La IA juega tierras, hechizos, ataques y bloqueos sencillos. No entiende todas las cartas: si se salta algo, dile qué hacer con clic derecho sobre ella o sus cartas.", 16, UI.SOFT)
+	var ow: OptionButton = opt.call("Quién juega", ["Yo contra la IA", "Solo la IA, yo miro"], int(pf.get("w", 0))) if engine else null
+	if engine:
+		# el modo y el ritmo son cosas de la mesa antigua
+		for c in [om, os]:
+			g.get_child(c.get_index() - 1).visible = false
+			c.visible = false
+		msg.text = "Las reglas las lleva XMage. La primera partida tarda más en empezar, porque el motor prepara su lista de cartas: puede ser un minuto o dos."
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(msg)
 	var go := UI.button("Empezar", func(): pass, true)
@@ -408,7 +415,7 @@ func solo_dialog(quick := false) -> void:
 		var b := ob.selected + 1
 		var n := on.selected + 1
 		Game.profile["mode"] = modes[om.selected]
-		Game.profile["solo"] = {"n": n, "b": b, "q": oq.selected, "s": os.selected}
+		Game.profile["solo"] = {"n": n, "b": b, "q": oq.selected, "s": os.selected, "w": ow.selected if ow else int(pf.get("w", 0))}
 		Game.save_profile()
 		var mine: Dictionary = decks[od.selected]
 		var say := func(t: String): if is_instance_valid(msg): msg.text = t
@@ -429,6 +436,10 @@ func solo_dialog(quick := false) -> void:
 				d = own[i % own.size()] if own.size() > 0 else mine
 			used.append(d.get("file", ""))
 			riv.append({"name": names[i], "deck": d})
+		if engine:
+			UI.close(v)
+			start_engine(mine, riv, 2, names[n] if ow.selected == 1 else "")
+			return
 		start_solo(mine, riv, b, [1.6, 1.0, 0.45][os.selected]))
 	if quick:
 		go.pressed.emit()
@@ -485,6 +496,77 @@ func bot_dialog() -> void:
 			Net.pace = 1.0
 			Game.add_bot({"name": names[i % names.size()], "deck": d}, b)
 		UI.close(v))
+
+## Contra la IA con las reglas del motor.
+func start_engine(mine: Dictionary, riv: Array, skill := 2, watch := "") -> bool:
+	var v := UI.dialog(self, "Preparando la partida", 460, false)
+	var l := UI.label("Arrancando el motor de reglas...", 18, UI.SOFT)
+	v.add_child(l)
+	var m := Motor.new()
+	add_child(m)
+	var fail := func(t: String) -> bool:
+		UI.close(v)
+		m.queue_free()
+		var e := UI.dialog(self, "No se puede empezar", 460)
+		var el := UI.label(t, 18)
+		el.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		e.add_child(el)
+		return false
+	if not OS.has_environment("MESA_MOTOR_URL") and not Motor.launch():
+		return fail.call("Falta el motor de reglas")
+	var t0 := Time.get_ticks_msec()
+	var tick := Timer.new()
+	tick.wait_time = 1
+	tick.autostart = true
+	tick.timeout.connect(func(): if is_instance_valid(l) and not m.up: l.text = Lang.x("Arrancando el motor de reglas... %d s") % int((Time.get_ticks_msec() - t0) / 1000.0))
+	m.add_child(tick)
+	if not await m.open(OS.get_environment("MESA_MOTOR_URL") if OS.has_environment("MESA_MOTOR_URL") else "ws://127.0.0.1:%d" % Motor.PORT, 300.0):
+		return fail.call("El motor de reglas no arranca. En Betas puedes copiar su informe y mandármelo.")
+	tick.queue_free()
+	l.text = "Leyendo los mazos..."
+	var who := Motor.plain_name(Game.profile.name if Game.profile.name != "" else "Jugador")
+	if not await m.login(who):
+		return fail.call("El motor no deja entrar: %s" % m.error)
+	await Motor.fill(mine)
+	for q in riv:
+		await Motor.fill(q.deck)
+	# mirando, mi mazo también lo lleva la IA
+	var seat := Motor.plain_name(watch) if watch != "" else who
+	var seats: Array = [{"name": seat, "ai": watch != ""}] + riv.map(func(q): return {"name": Motor.plain_name(q.name), "ai": true})
+	if not await m.make_table("Reuniones Magicas", seats) or not await m.sit(seat, watch != "", await m.ready_deck(mine), skill):
+		return fail.call("El motor no acepta tu mazo: %s" % m.error)
+	var t: Control = load("res://src/xtable.gd").new()
+	t.m = m
+	t.know(mine)
+	t.watching = watch != ""
+	t.mats[seat] = {"name": watch if watch != "" else Game.profile.name, "mat": Game.profile.get("mat", ""), "back": Game.profile.get("back", ""), "art": _lead(mine)}
+	for q in riv:
+		if not await m.sit(Motor.plain_name(q.name), true, await m.ready_deck(q.deck), skill):
+			t.free()
+			return fail.call("El motor no acepta el mazo de %s: %s" % [q.name, m.error])
+		t.mats[Motor.plain_name(q.name)] = {"name": q.name, "art": _lead(q.deck)}
+	UI.close(v)
+	_swap(t, "xtable")
+	t.leave.connect(func():
+		m.tell("matchQuit", [m.game, ""])
+		await get_tree().create_timer(.3).timeout
+		m.queue_free()
+		home())
+	if not await m.start():
+		return false
+	if watch != "":
+		# hasta que la partida no ha empezado de verdad dice que no
+		for i in 40:
+			if await m.ask("roomWatchTable", ["", m.room, m.table_id]) == true:
+				break
+			await get_tree().create_timer(.5).timeout
+	return true
+
+static func _lead(d: Dictionary) -> String:
+	for c in d.cards:
+		if c.get("cmd", false):
+			return c.id
+	return ""
 
 func start_solo(mine: Dictionary, riv: Array, b: int, pace: float) -> void:
 	Net.pace = pace

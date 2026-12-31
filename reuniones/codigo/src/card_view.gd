@@ -144,12 +144,16 @@ func _paint() -> void:
 		if data.get("fd", false) and int(data.get("r", 0)) == 0:
 			p = "2"
 			t = "2"
-		var turned: Dictionary = Aura.becomes(data, owner_pid) if zone == "bf" else {}
+		var eng: bool = data.has("eng")
+		var turned: Dictionary = Aura.becomes(data, owner_pid) if zone == "bf" and not eng else {}
+		if eng:
+			p = str(data.vp[0]) if data.has("vp") else ""
+			t = str(data.vp[1]) if data.has("vp") else ""
 		if turned.has("p") and p == "":
 			p = str(turned.p)
 			t = str(turned.t)
-		var based: bool = data.has("bp") or data.has("bt") or p != "" and Combat.base(data, Vector2i(-99, -99)).x != -99
-		if zone == "bf" and (p.contains("*") or t.contains("*")):
+		var based: bool = not eng and (data.has("bp") or data.has("bt") or p != "" and Combat.base(data, Vector2i(-99, -99)).x != -99)
+		if zone == "bf" and not eng and (p.contains("*") or t.contains("*")):
 			var st := More.star(data)
 			p = str(st.get("p", p))
 			t = str(st.get("t", t))
@@ -158,7 +162,7 @@ func _paint() -> void:
 			p = str(nb.x)
 			t = str(nb.y)
 		if p != "" or t != "":
-			var ex := Combat.extra(data) + (Aura.bonus(data, owner_pid) if zone == "bf" else Vector2i.ZERO)
+			var ex := Vector2i.ZERO if eng else Combat.extra(data) + (Aura.bonus(data, owner_pid) if zone == "bf" else Vector2i.ZERO)
 			if p.is_valid_int():
 				p = str(int(p) + ex.x)
 			if t.is_valid_int():
@@ -174,7 +178,7 @@ func _paint() -> void:
 				tx = "-%d" % int(c[k])
 			_badge(tx, Vector2(0, y), Vector2(0, 0), col.get(k, Color("7a5c3a")), Color.WHITE, 19 * u)
 			y += 25 * u
-		var got: Array = Aura.gained(data, owner_pid) if zone == "bf" and not buried and Game.is_creature(data) else []
+		var got: Array = Aura.gained(data, owner_pid) if zone == "bf" and not eng and not buried and Game.is_creature(data) else []
 		for i in mini(got.size(), 4):
 			_badge(Aura.label(got[i]) if i < 3 or got.size() == 4 else "+%d" % (got.size() - 3), Vector2(0, y), Vector2(0, 0), Color("2f6f73"), Color.WHITE, 15 * u)
 			y += 20 * u
@@ -200,6 +204,10 @@ func _paint() -> void:
 		s = size
 	if alert():
 		sign_at(over, _alert_at(), maxf(9.0, 17 * u), data.get("t", false) and zone == "bf")
+	if data.has("can"):
+		var g := UI.box(Color.TRANSPARENT, int(s.x * 0.05), 0, maxi(2, int(3.4 * u)), Color("ffcf4a") if int(data.can) == 2 else Color("5fd38a"))
+		g.draw_center = false
+		over.draw_style_box(g, Rect2(Vector2.ZERO, s).grow(2))
 	if selected:
 		var b := UI.box(Color.TRANSPARENT, int(s.x * 0.05), 0, maxi(2, int(3 * u)), UI.LIGHT)
 		b.draw_center = false

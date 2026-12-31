@@ -597,7 +597,15 @@ func drop_at(p: Vector2, d: Dictionary) -> void:
 		return
 	var by := Game.by_hand()
 	var to := unspot(magnet(p, d.uids).pos)
-	if d.zone in ["hand", "cmd"] and d.uids.size() == 1 and not await table.bill(d.uids[0]):
+	# soltarla en la mesa es lanzarla, igual que con un clic
+	var spell: bool = d.uids.any(func(u): return Game.is_spell(u))
+	if d.zone in ["hand", "cmd"] or spell and d.zone != "bf":
+		for u in d.uids.duplicate():
+			if not await table.play([u]):
+				return
+			var g := Game.find(u)
+			if by and not g.is_empty() and g[0] == "bf" and not g[2].has("a"):
+				Game.put_at([u], to, "", {}, true)
 		return
 	var row := row_at(p.y)
 	if d.zone != "bf":

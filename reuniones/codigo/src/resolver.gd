@@ -132,6 +132,8 @@ func pay(c: Dictionary, a: Dictionary) -> bool:
 		Game.say("activa %s (%s)." % [Game.tag(c), cost])
 		if n != 0:
 			Game.counter([c.u], "lealtad", n)
+		if l.get_string(2) == "x":
+			spent_x = [str(c.u), absi(n)]
 		return true
 	if cost.contains("{t}") and f[2].t:
 		t.show_toast("Ya está girada")
@@ -698,7 +700,18 @@ func _table(noun: String) -> Array:
 			return few
 	return out
 
+static var spent_x: Array = []
+
+## Se ha pedido un objetivo y no había, o no se ha elegido ninguno.
+var missed := false
+
 func _one(noun: String, title: String, most := 1) -> Array:
+	var o := await _one_of(noun, title, most)
+	if noun.contains("target"):
+		missed = o.is_empty()
+	return o
+
+func _one_of(noun: String, title: String, most := 1) -> Array:
 	var l := _table(noun)
 	if noun.contains("target") and Game.me.mode != "manual":
 		l = l.filter(func(x): return not Extra.shielded(x, src))
@@ -752,10 +765,25 @@ func _who(w: String) -> Array:
 	lastp = p
 	return [p] if p != "" else []
 
+## Vínculo vital del daño que no es de combate.
+func _drain(n: int) -> void:
+	if n <= 0 or Game.me.mode == "manual" or src.get("u", "") == "":
+		return
+	var f := Game.find(str(src.u))
+	if f.is_empty() or f[0] != "bf":
+		return
+	var yes := Combat.has(f[2], "lifelink")
+	if not yes and Watch._types(f[2]).contains("Planeswalker"):
+		for m in Combat.rx("(as long as it's your turn, )?(?:creatures and )?planeswalkers you control have lifelink").search_all(Extra.said()):
+			yes = yes or m.get_string(1) == "" or Game.table.active == Game.pid
+	if yes:
+		Game.obey({"act": "life", "n": n})
+
 ## Pide algo a otro jugador: la IA lo cumple sola; a una persona le sale el aviso.
 func _send(p: String, d: Dictionary) -> void:
 	if d.get("dmg", false):
 		d = d.merged({"n": -Extra.boost(Game.pid, p, -int(d.n), src, false)}, true)
+		_drain(-int(d.n))
 	if p == Game.pid:
 		Game.obey(d)
 	elif Game.is_bot(p):
@@ -766,6 +794,8 @@ func _send(p: String, d: Dictionary) -> void:
 ## A quién se refiere «it»: a lo último que se ha nombrado antes; si no hay nada,
 ## a la carta que ha hecho saltar el trigger, y si no, a esta.
 func _it() -> Array:
+	if missed:
+		return []
 	var at: int = int(doing[0].a) if doing.size() == 2 else 0
 	var head := cur.substr(0, at)
 	var ti := head.rfind("target ")
@@ -838,13 +868,30 @@ func run(card: Dictionary, eff: String) -> bool:
 			good = await run(card, o) and good
 			opts.erase(o)
 		return good
+	missed = false
+	# la X que se acaba de pagar con lealtad
+	if spent_x.size() == 2 and spent_x[0] == str(src.get("u", "")) and eff.contains("mana value x"):
+		eff = eff.replace("mana value x", "mana value %d" % spent_x[1])
+	spent_x = []
+	var lim := Combat.rx("mana value less than or equal to (?:~|its|this creature|that creature)(?:'s)? power").search(eff)
+	if lim:
+		var me_now := Game.find_any(str(src.get("u", "")))
+		eff = eff.replace(lim.get_string(0), "mana value %d or less" % maxi(0, Combat.pt(me_now[1] if me_now.size() > 0 else src).x))
 	var p := plan(eff)
 	if p.steps.is_empty():
 		return false
 	xtext = p.x
 	xval = -1
-	if p.toll != "" and await _pick_one("¿Han pagado %s?" % p.toll, [Lang.x("No han pagado")], true, "Sí, han pagado") == "":
-		return true
+	if p.toll != "":
+		var paid = null
+		if cause != "" and cause != Game.pid and Game.me.mode != "manual" and Combat.rx("^(\\{(\\d+|[wubrgc])\\})+$|^\\d+ life$").search(p.toll):
+			paid = await Game.ask_other(cause, "pay", {"cost": p.toll, "src": {"s": src.get("s", ""), "n": src.get("n", "")}})
+			if paid != null:
+				Game.say(("%s paga %s por %s." if paid else "%s no paga %s por %s.") % [Game.pname(cause), str(p.toll).to_upper() if p.toll.contains("{") else p.toll.replace(" life", " vidas"), Game.tag(src)])
+		if paid == null:
+			paid = await _pick_one("¿Han pagado %s?" % p.toll, [Lang.x("No han pagado")], true, "Sí, han pagado") == ""
+		if paid:
+			return true
 	# "esto o lo otro": se pregunta cuál
 	var clean: String = p.eff
 	cur = clean
@@ -1035,15 +1082,18 @@ func _do(k: String, m: PackedStringArray) -> void:
 				for x in _table("creature"):
 					if Combat.pt(x[1]).y <= n:
 						_send(x[0], {"act": "gy", "u": [x[1].u]})
-			elif w == "any target" or w.begins_with("target ") and w.contains("creature") or w.contains("planeswalker"):
-				var l: Array = _table("creature" if w == "any target" else w)
-				var q := ""
-				if w == "any target":
-					q = await _any(l, n)
-				else:
-					_hit(await _one(w, "¿A cuál? (%d de daño)" % n), n)
+			elif w == "any target" or Combat.rx("\\b(player|opponent)s?\\b").search(w) and Combat.rx("planeswalker|creature|battle").search(w) and w.begins_with("target "):
+				# a un jugador o a algo de la mesa: se elige primero a cuál de los dos
+				var nouns: Array = ["creature", "planeswalker", "battle"].filter(func(x): return w == "any target" or w.contains(x))
+				var foe := w.contains("opponent") and not w.contains("player")
+				var q := await _any(nouns, n, foe)
 				if q != "":
+					lastp = q
+					if q != Game.pid:
+						Watch._fire("crime", Game.pid, {})
 					_send(q, {"act": "life", "n": -n, "dmg": true})
+			elif w.begins_with("target ") and w.contains("creature") or w.contains("planeswalker"):
+				_hit(await _one(w, "¿A cuál? (%d de daño)" % n), n)
 			else:
 				for q in await _who(w):
 					_send(q, {"act": "life", "n": -n, "dmg": true})
@@ -1715,7 +1765,12 @@ func _all(m: PackedStringArray) -> void:
 		_send(p, {"act": {"destroy": "gy", "exile": "ex", "return": "hand", "tap": "tap", "untap": "tap"}[verb], "u": by[p]})
 
 func _hit(l: Array, n: int) -> void:
+	_drain(n * l.size())
 	for x in l:
+		if Watch._types(x[1]).contains("Planeswalker") and not Game.is_creature(x[1]):
+			_send(x[0], {"act": "hurt", "u": [x[1].u], "n": n})
+			Game.say("hace %d de daño a %s." % [n, Game.tag(x[1])])
+			continue
 		if n > 0:
 			_send(x[0], {"act": "hurt", "u": [x[1].u], "n": n})
 		if Combat.pt(x[1]).y <= n and not Combat.has(x[1], "indestructible"):
@@ -1723,25 +1778,49 @@ func _hit(l: Array, n: int) -> void:
 		else:
 			Game.say("hace %d de daño a %s." % [n, Game.tag(x[1])])
 
-## "Any target": un jugador o una criatura.
-func _any(l: Array, n: int) -> String:
-	var v := UI.dialog(t, "¿A quién? (%d de daño)" % n, 420, false)
+## "Any target", "target player or planeswalker"...: un jugador, o una carta de las que valgan.
+func _any(nouns: Array, n: int, foe := false) -> String:
+	var k := _again("a")
+	if batch > 1 and memo.has(k) and memo[k] != "@":
+		return memo[k]
+	var l: Array = []
+	for w in nouns:
+		for x in _table(w):
+			if not l.any(func(y): return y[1].u == x[1].u) and (Game.me.mode == "manual" or not Extra.shielded(x, src)):
+				l.append(x)
+	var v := UI.dialog(t, "¿A quién? (%d de daño)" % n, 520, false)
 	var st := {"done": false, "v": ""}
-	for p in Game.players().filter(func(x): return x != Game.pid and not Game.state(x).get("dead", false)):
-		v.add_child(UI.button(Game.pname(p), func():
+	_why(v)
+	var who: Array = Game.players().filter(func(x): return x != Game.pid and not Game.state(x).get("dead", false))
+	if not foe:
+		who.append(Game.pid)
+	for p in who:
+		v.add_child(UI.button(Lang.x("A ti") if p == Game.pid else Game.pname(p), func():
 			st.v = p
 			st.done = true
 			UI.close(v)))
-	v.add_child(UI.button("A una criatura...", func():
-		st.v = "@"
-		st.done = true
-		UI.close(v)))
+	if l.size() > 0:
+		var cr: bool = nouns.has("creature")
+		var pw: bool = l.any(func(x): return Watch._types(x[1]).contains("Planeswalker"))
+		v.add_child(UI.button("A una criatura o planeswalker..." if cr and pw else ("A una criatura..." if cr else "A un planeswalker..."), func():
+			st.v = "@"
+			st.done = true
+			UI.close(v)))
+	_all_box(v)
 	v.add_child(UI.button("A nadie", func():
 		st.done = true
 		UI.close(v)))
 	var r: String = await _wait(v, st)
+	memo[k] = r
 	if r == "@":
-		_hit(await cards("¿A cuál? (%d de daño)" % n, l), n)
+		var o: Array = []
+		for x in await cards("¿A cuál? (%d de daño)" % n, l):
+			if x[0] != Game.pid:
+				Watch._fire("crime", Game.pid, {})
+				if Game.me.mode != "manual" and not await _ward(x):
+					continue
+			o.append(x)
+		_hit(o, n)
 		return ""
 	return r
 
@@ -1766,8 +1845,39 @@ func _zap(m: PackedStringArray) -> void:
 	if yard:
 		var bare := noun.replace("target ", "").replace(" card", "")
 		var types: Array = Watch.TYPES.filter(func(x): return bare.contains(x) and not bare.contains("non" + x))
-		var l: Array = Game.me.zones.gy.filter(func(c): return types.is_empty() or types.any(func(x): return str(Cards.db.get(c.s, {}).get("type", "")).to_lower().contains(x)))
-		var got := await cards("¿Cuál vuelve del cementerio?" if verb == "return" else "¿Cuál?", l.map(func(c): return [Game.pid, c]), most)
+		# "de un cementerio", "del cementerio de un rival": vale el de los demás
+		var full := noun + " " + m[0]
+		var any: bool = Combat.rx("from (?:a|any|all|each|target player's|target opponent's|an opponent's|defending player's) (?:single )?graveyard").search(full) != null
+		var foes: bool = any and full.contains("opponent's graveyard")
+		var where: Array = Game.players().filter(func(p): return not foes or p != Game.pid) if any else [Game.pid]
+		bare = Combat.rx("\\bcards?\\b").sub(bare, "", true).replace("another ", "").replace("other ", "").get_slice(" from ", 0)
+		bare = Combat.rx("^(?:up to (?:one|two|three|four|x)|any number of|two|three|one|an?) ").sub(bare.strip_edges(), "").strip_edges()
+		var pw := Combat.rx("(power|toughness) (\\d+) or (less|greater)").search(bare)
+		var l: Array = []
+		var loose: Array = []
+		for p in where:
+			for c in Game.state(p).get("zones", {}).get("gy", []):
+				if types.is_empty() or types.any(func(x): return str(Cards.db.get(c.s, {}).get("type", "")).to_lower().contains(x)):
+					loose.append([p, c])
+					if not More.fits(c, bare, ""):
+						continue
+					if pw:
+						var v := Combat.num(Cards.face(c.s, 0).get("p" if pw.get_string(1) == "power" else "t", "0"))
+						if v > int(pw.get_string(2)) if pw.get_string(3) == "less" else v < int(pw.get_string(2)):
+							continue
+					l.append([p, c])
+		# solo si no se entiende lo que pide se enseñan todas
+		if l.is_empty() and Combat.rx(" with | that | of | named ").search(bare) and not bare.contains("mana value") and pw == null:
+			l = loose
+		var got := await cards("¿Cuál vuelve del cementerio?" if verb == "return" else "¿Cuál?", l, most)
+		missed = got.is_empty()
+		last = got
+		for x in got.filter(func(x): return x[0] != Game.pid):
+			if verb == "exile":
+				_send(x[0], {"act": "exgy", "u": [x[1].u]})
+			elif m[0].contains("battlefield"):
+				_send(x[0], {"act": "takegy", "u": [x[1].u], "who": Game.pid})
+		got = got.filter(func(x): return x[0] == Game.pid)
 		if got.size() > 0:
 			var ids: Array = got.map(func(x): return x[1].u)
 			if verb == "exile":

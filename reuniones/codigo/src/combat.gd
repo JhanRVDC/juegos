@@ -54,6 +54,10 @@ static func extra(c: Dictionary) -> Vector2i:
 
 ## Fuerza y resistencia con contadores, equipos y lo que da su dueño a todas.
 static func pt(c: Dictionary, _board := []) -> Vector2i:
+	if c.has("vp"):
+		return Vector2i(num(c.vp[0]), num(c.vp[1]))
+	if c.has("eng"):
+		return Vector2i.ZERO
 	if c.get("fd", false):
 		return Vector2i(2, 2)
 	var f: Dictionary = c.x if c.has("x") else Cards.face(str(c.get("s", "")), int(c.get("f", 0)))
