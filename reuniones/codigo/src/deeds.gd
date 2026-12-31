@@ -35,6 +35,10 @@ const RULES := [
 	["d_become", "(?:you may have )?([a-z ]+?) you control become (\\d+)/(\\d+) ([a-z ]+?) creatures(?: in addition to their other types)?(?: until end of turn)?"],
 	["d_energy", "sacrifice that token unless you pay an amount of \\{e\\} equal to its mana value"],
 	["d_rad", "(each player|each opponent|target player|target opponent|that player|defending player|you)(?: each)? gets? (an?|one|two|three|four|five|x|\\d+|that many) rad counters?"],
+	["d_shufy", "(its owner|target player|each player|that player|target opponent) shuffles their graveyard into their library"],
+	["d_frozen", "(target [^.,]*?|that creature|that permanent|those creatures|it) (?:doesn't|don't) untap during (?:its|their) controller's next untap step"],
+	["d_disc2", "discard any cards then draw that many"],
+	["d_setbase", "([a-z]+s) you control have base power and toughness (\\d+)/(\\d+) until end of turn"],
 	["d_must", "(target creature|creatures your opponents control|creatures? target (?:player|opponent) controls?|each creature an opponent controls|~|it) attacks? (?:this turn|each combat|this combat)(?: if able)?"],
 	["d_kindpump", "it gets \\+1/\\+0 until end of turn for each other attacking creature that shares a creature type with it"],
 	["d_cmdin", "you may put a commander you own from the command zone onto the battlefield"],
@@ -222,6 +226,27 @@ static func run(r, k: String, m: PackedStringArray) -> bool:
 				var gap: int = Combat.pt(c).x - Combat.base(c, Vector2i(Combat.num(f.get("p", "")), 0)).x
 				if gap > 0:
 					Game.counter([c.u], "+1/+1", r._more_of("+1/+1", gap))
+		"d_shufy":
+			var who: Array = [Game.pid] if m[1] == "its owner" else await r._who(m[1])
+			for p in who:
+				if p == Game.pid:
+					Game.move(Game.me.zones.gy.map(func(c): return c.u), "lib", {"quiet": true})
+					Game.shuffle_library()
+				else:
+					r._send(p, {"act": "eff", "eff": "shuffle your graveyard into your library"})
+		"d_frozen":
+			var l: Array = await r._one(m[1], "¿Cuál no se endereza?") if m[1].begins_with("target") else r.last
+			for x in l:
+				r._send(x[0], {"act": "nu1", "u": [x[1].u]})
+		"d_disc2":
+			var got: Array = await r.cards("¿Qué descartas? (hasta dos)", Game.me.zones.hand.map(func(c): return [Game.pid, c]), 2)
+			if got.size() > 0:
+				Game.move(got.map(func(x): return x[1].u), "gy")
+				Game.draw_cards(got.size())
+		"d_setbase":
+			var p := int(m[2])
+			var q := int(m[3])
+			Game.edit(Game.me.zones.bf.filter(func(c): return Game.is_creature(c) and More.fits(c, More.one(m[1]), "")).map(func(c): return c.u), func(c): c["bt"] = [p, q])
 		"d_must":
 			if m[1] in ["~", "it"]:
 				Game.edit(r._me(), func(c): c["ma"] = key)

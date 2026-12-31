@@ -141,7 +141,7 @@ static func others_untap(g) -> Array:
 
 # ---------------------------------------------------------------- formas de lanzarla
 
-const ALT := {"overload": "Sobrecarga: a todos en vez de a uno", "evoke": "Evocar: entra, hace su efecto y se sacrifica", "dash": "Dash: con prisa, y vuelve a la mano al acabar el turno", "blitz": "Blitz: con prisa, y se sacrifica al acabar el turno", "bestow": "Como aura (bestow)", "spectacle": "Spectacle", "surge": "Surge", "prowl": "Prowl", "warp": "Warp: se exilia al acabar el turno", "emerge": "Emerge", "miracle": "Miracle", "madness": "Madness", "cleave": "Cleave: sin lo que va entre corchetes", "flashback": "Retrospectiva", "harmonize": "Harmonize", "freerunning": "Freerunning", "mayhem": "Mayhem"}
+const ALT := {"overload": "Sobrecarga: a todos en vez de a uno", "evoke": "Evocar: entra, hace su efecto y se sacrifica", "dash": "Dash: con prisa, y vuelve a la mano al acabar el turno", "blitz": "Blitz: con prisa, y se sacrifica al acabar el turno", "bestow": "Como aura (bestow)", "spectacle": "Spectacle", "surge": "Surge", "prowl": "Prowl", "warp": "Warp: se exilia al acabar el turno", "emerge": "Emerge", "miracle": "Miracle", "madness": "Madness", "cleave": "Cleave: sin lo que va entre corchetes", "flashback": "Retrospectiva", "harmonize": "Harmonize", "freerunning": "Freerunning", "mayhem": "Mayhem", "more than meets the eye": "Transformada (More Than Meets the Eye)"}
 const PLUS := {"kicker": "Con estímulo", "multikicker": "Con estímulo múltiple", "buyback": "Con buyback: vuelve a la mano", "entwine": "Las dos opciones (entwine)", "offspring": "Con offspring: además una copia 1/1", "squad": "Con squad", "replicate": "Con replicate"}
 
 ## [{k, label, cost, extra, do}]: cost "" es gratis; null, su coste normal.

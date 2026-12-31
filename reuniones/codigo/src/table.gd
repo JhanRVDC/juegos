@@ -801,6 +801,8 @@ func play(uids: Array, effect := true) -> bool:
 					extra["gt"] = "At the beginning of the end step, return this creature to its owner's hand."
 				"blitz":
 					extra["gt"] = "At the beginning of the end step, sacrifice this creature.\nWhen this creature dies, draw a card."
+				"more than meets the eye":
+					extra["f"] = 1
 				"warp":
 					extra["gt"] = "At the beginning of the end step, exile this creature."
 			Game.move([u], "bf", {"cast": true, "with": extra} if extra.size() > 0 else {"cast": true})
@@ -2719,7 +2721,7 @@ func _check_end() -> void:
 
 ## La IA te pide algo: perder vidas, mandar una carta al cementerio, bloquear...
 func _asked(from: String, e: Dictionary) -> void:
-	if e.t != "ask" or not Game.is_bot(from) and not str(e.get("act", "")) in ["life", "draw", "mill", "discard", "sac", "wipe", "gy", "ex", "hand", "lib", "take", "tap", "count", "counter", "attack", "blink", "exgy", "takegy", "extop", "mktoken", "phase", "flag", "poison", "show", "eff", "livingdeath", "warp", "gytop", "gybot", "fog", "lose", "showtop", "nu1", "aty", "burnall", "noatk", "strip", "nodmg", "lend", "takeex", "home", "newhand", "must", "hurt", "rad"]:
+	if e.t != "ask" or not Game.is_bot(from) and not str(e.get("act", "")) in ["life", "draw", "mill", "discard", "sac", "wipe", "gy", "ex", "hand", "lib", "take", "tap", "count", "counter", "attack", "blink", "exgy", "takegy", "extop", "mktoken", "phase", "flag", "poison", "show", "eff", "livingdeath", "warp", "gytop", "gybot", "fog", "lose", "showtop", "nu1", "aty", "burnall", "noatk", "strip", "nodmg", "lend", "takeex", "home", "newhand", "must", "hurt", "rad", "blocked"]:
 		return
 	if e.get("ok", false) and (Game.is_bot(from) or Game.now() - float(Game.struck.get(from, -999.0)) < 180):
 		Game.obey(e)
@@ -2756,7 +2758,7 @@ func _asked(from: String, e: Dictionary) -> void:
 		tl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		v.add_child(tl)
 	var n := absi(int(e.get("n", 0)))
-	var what: String = {"gy": "Al cementerio", "ex": "Al exilio", "hand": "A la mano", "lib": "A la biblioteca", "take": "Dar el control", "takegy": "Dársela", "exgy": "Exiliarlas", "mktoken": "Crear la ficha", "extop": "Exiliar %d de arriba" % n, "blink": "Exiliarla y devolverla", "phase": "Que salga de fase", "flag": "Vale", "poison": "Recibir %d de veneno" % n, "show": "Enseñar mi mano", "livingdeath": "Cambiar mesa y cementerio", "warp": "Barajarla y enseñar la de arriba", "fog": "Vale", "lose": "He perdido", "showtop": "Enseñarle la de arriba", "nu1": "Vale", "aty": "Vale", "noatk": "Vale", "strip": "Vale", "nodmg": "Vale", "lend": "Vale", "takeex": "Dársela", "home": "Vale", "newhand": "Hacerlo", "must": "Vale", "hurt": "Vale", "rad": "Vale", "burnall": "Hacerlo", "gytop": "Ponerla encima de la biblioteca", "gybot": "Mi cementerio, al fondo de la biblioteca", "life": "Perder %d" % n if int(e.get("n", 0)) < 0 else "Ganar %d" % n,
+	var what: String = {"gy": "Al cementerio", "ex": "Al exilio", "hand": "A la mano", "lib": "A la biblioteca", "take": "Dar el control", "takegy": "Dársela", "exgy": "Exiliarlas", "mktoken": "Crear la ficha", "extop": "Exiliar %d de arriba" % n, "blink": "Exiliarla y devolverla", "phase": "Que salga de fase", "flag": "Vale", "poison": "Recibir %d de veneno" % n, "show": "Enseñar mi mano", "livingdeath": "Cambiar mesa y cementerio", "warp": "Barajarla y enseñar la de arriba", "fog": "Vale", "lose": "He perdido", "showtop": "Enseñarle la de arriba", "nu1": "Vale", "aty": "Vale", "noatk": "Vale", "strip": "Vale", "nodmg": "Vale", "lend": "Vale", "takeex": "Dársela", "home": "Vale", "newhand": "Hacerlo", "must": "Vale", "hurt": "Vale", "rad": "Vale", "blocked": "Vale", "burnall": "Hacerlo", "gytop": "Ponerla encima de la biblioteca", "gybot": "Mi cementerio, al fondo de la biblioteca", "life": "Perder %d" % n if int(e.get("n", 0)) < 0 else "Ganar %d" % n,
 		"discard": "Descartar una al azar" if n < 2 else "Descartar %d al azar" % n, "draw": "Robar %d" % n, "mill": "Moler %d" % n, "tap": "Girarla o enderezarla", "count": "Poner los contadores", "sac": "Sacrificar la peor criatura", "wipe": "Mis criaturas al %s" % ("exilio" if e.get("to_ex", false) else "cementerio")}.get(e.act, "Hacerlo")
 	var end := func():
 		Game.tell(from, {}, "done")
@@ -2897,6 +2899,9 @@ func _blocks(from: String, e: Dictionary) -> void:
 			Game.stat("poison", r.poison)
 		for u in r.cmd:
 			Game.commander_damage(u, r.cmd[u])
+		var held: Array = pr.filter(func(q): return not q[1].is_empty()).map(func(q): return q[0].u)
+		if held.size() > 0:
+			Game.tell(from, {"act": "blocked", "u": held}, "do" if Game.is_bot(from) else "ask")
 		if r.hb.size() > 0:
 			Game.obey({"act": "hurt", "u": r.hb})
 		if r.ha.size() > 0:

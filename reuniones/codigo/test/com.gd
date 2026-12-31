@@ -1,0 +1,22 @@
+extends "res://test/ola.gd"
+func use(c, eff := ""):
+	var r := Resolver.new(t); t.add_child(r); await r.run(c, eff if eff != "" else Watch.triggers(c)[0].eff); await w(.6); r.queue_free()
+func _ready():
+	await w(1); main = get_parent(); await decks(); Lang.use("es"); var ds := Cards.list_decks(); Game.profile["mode"] = "auto"; main.start_solo(ds[0], [{"name": "Rufo", "deck": ds[1]}], 3, 5.0); await w(3); Net.paused = true; t = main.screen; Game.set_me({"kept": Game.me.gid}); shut(); Game.set_table({"active": Game.pid, "on": true}); await turn(5); Net.paused = false
+	var foe: String = Game.others.keys()[0]; var bot = (Net.peers.values() if Net.peers is Dictionary else Net.peers).filter(func(b): return b.pid == foe)[0]; bot.busy = true; t._auto_key = Game._turn_key(); Purse.other = true
+	var give := func(n: String): var k = Cards.add(await Cards.api("/cards/named?exact=" + n.uri_encode())); var c := {"u": bot._uid(), "s": k.id, "n": k.n, "o": bot.pid, "t": false, "r": 0}; c["r"] = bot.default_row(c); bot.me.zones.bf.append(c); bot._commit(); bot._flush(); await w(.5); return c
+	Game.set_table({"phase": 3})
+	Game.me.zones.bf.clear(); var clear := func(): Game.me.zones.bf.clear(); Watch.pend.clear(); shut(); Purse.empty(); Game._commit()
+	var sa = await add("Saryth, the Viper's Fang"); var a = await add("Grizzly Bears"); var b = await add("Grizzly Bears"); Game.edit([a.u], func(c): c.t = true); await w(.3); ok(Combat.has(a, "deathtouch") and not Combat.has(a, "hexproof") and Combat.has(b, "hexproof") and not Combat.has(b, "deathtouch"), "Saryth: girada toque mortal, enderezada antimaleficio"); clear.call()
+	var je = await add("Jetmir, Nexus of Revels"); for i in 5: await add("Grizzly Bears")
+	b = Game.me.zones.bf[-1]; await w(.3); ok(Combat.pt(b).x == 4 and Combat.has(b, "trample"), "Jetmir con seis: %s" % Combat.pt(b)); clear.call()
+	var ma = await add("Magda, the Hoardmaster"); print("  MAGDA ", Watch.triggers(ma).map(func(q): return [q.evs, q.eff])); var fb = await give.call("Grizzly Bears"); use(a, "destroy target creature"); await w(1); await choose("Grizzly Bears"); await w(2); await quiet(); ok(Game.me.zones.bf.any(func(c): return c.get("k", false)), "delito: Magda crea tesoro"); clear.call()
+	var mt = await add("Matoya, Archon Elder"); var h: int = Game.me.zones.hand.size(); Game.peeked(Game.me.zones.lib.slice(0, 1), [], false); await w(2); await quiet(); ok(Game.me.zones.hand.size() == h + 1, "Matoya roba al adivinar"); clear.call()
+	var gr = await add("Grazilaxx, Illithid Scholar"); print("  GRAZ ", Watch.triggers(gr).map(func(q): return [q.evs[0].e if q.evs.size() else "", q.eff])); clear.call()
+	var sq = await add("Squall, SeeD Mercenary"); b = await add("Grizzly Bears"); t._auto_key = Game._turn_key(); Game.set_table({"phase": 3}); t.strike([b.u], foe); await w(2); await quiet(); ok(Combat.has(Game.find(b.u)[2], "double strike"), "Squall: ataca sola, daña dos veces"); clear.call()
+	var ch = await add("Champion of the Perished"); var sw = await add("Soul Warden"); clear.call()
+	var gl = await add("Good-Fortune Unicorn"); b = await add("Grizzly Bears", "hand"); Game.set_table({"phase": 3}); await w(.8); fund("G", 2); t._auto_key = Game._turn_key(); t.play([b.u]); await w(2); print("  UNI ", Watch.triggers(gl).map(func(q): return [q.evs, q.eff]), " vent ", boxes().size(), " ", Game.find(b.u)[0], " ", Game.find(gl.u)[2].get("c", {}), Game.find(b.u)[2].get("c", {})); await shot("un1"); await quiet(); ok(int(Game.find(b.u)[2].get("c", {}).get("+1/+1", 0)) == 1 and not Game.find(gl.u)[2].get("c", {}).has("+1/+1"), "Good-Fortune Unicorn: el contador va a la que entra"); clear.call()
+	var br = await add("Bruvac the Grandiloquent"); print("  BRUVAC ", Extra.said().contains("they mill twice")); clear.call()
+	var sr = await add("The Seriema"); await w(.2); ok(not Combat.has(sr, "flying"), "Seriema sin carga no vuela"); Game.counter([sr.u], "carga", 7); await w(.2); ok(Combat.has(Game.find(sr.u)[2], "flying"), "y con 7 sí"); clear.call()
+	var om = await add("Omnath, Locus of Mana"); await turn(9); Purse.empty(); await w(.7); Purse.earn(["G", "R"]); Game._commit(); Game.set_table({"phase": 5}); await w(1.5); ok(Purse.keys() == ["G"], "Omnath guarda el verde: %s" % [Purse.keys()]); clear.call()
+	var sl = await add("Slicer, Hired Muscle", "hand"); print("  SLICER ", Rules.ways(sl, "hand").map(func(x): return [x.k, x.cost])); print("FIN"); get_tree().quit()

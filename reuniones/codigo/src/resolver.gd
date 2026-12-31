@@ -283,6 +283,7 @@ const SAME := [
 	["put a \\+1/\\+1 counter on ~ and a \\+1/\\+1 counter on each", "put a +1/+1 counter on ~. put a +1/+1 counter on each"],
 	["for each opponent dealt damage", ""],
 	["(create a tapped and attacking token that's a copy of) up to one other", "$1 another"],
+	["discard up to two cards, then draw that many cards", "discard any cards then draw that many"],
 	["with lesser mana value", "with mana value less than that spell"],
 	["repeat the following process x times\\. ", "@timesx "],
 ]
@@ -395,6 +396,8 @@ static func plan(eff: String) -> Dictionary:
 				if tail:
 					s.b += tail.get_end()
 					s["q"] = tail.get_string(1)
+	# lo que solo se anuncia deja paso a lo que se sabe hacer
+	all = all.filter(func(x): return not x.k in ["note", "watcht"] or not all.any(func(y): return not y.k in ["note", "watcht", "cond", "ifdo"] and y.a <= x.a + 1 and y.b >= x.b - 8))
 	all.sort_custom(func(x, y): return x.a < y.a or x.a == y.a and x.b > y.b)
 	var out: Array = []
 	var end := -1
@@ -700,7 +703,11 @@ func _one(noun: String, title: String, most := 1) -> Array:
 	if noun.contains("target") and Game.me.mode != "manual":
 		l = l.filter(func(x): return not Extra.shielded(x, src))
 	var o: Array = []
+	var crime := false
 	for x in await cards(title, l, most):
+		if noun.contains("target") and x[0] != Game.pid and not crime:
+			crime = true
+			Watch._fire("crime", Game.pid, {})
 		if noun.contains("target") and Game.me.mode != "manual" and x[0] != Game.pid and not await _ward(x):
 			continue
 		o.append(x)
@@ -756,13 +763,37 @@ func _send(p: String, d: Dictionary) -> void:
 	else:
 		Game.tell(p, d.merged({"src": {"s": src.get("s", ""), "n": src.get("n", "")}}), "ask")
 
+## A quién se refiere «it»: a lo último que se ha nombrado antes; si no hay nada,
+## a la carta que ha hecho saltar el trigger, y si no, a esta.
+func _it() -> Array:
+	var at: int = int(doing[0].a) if doing.size() == 2 else 0
+	var head := cur.substr(0, at)
+	var ti := head.rfind("target ")
+	var mi := head.rfind("~")
+	if ti > mi and last.size() > 0:
+		return last.filter(func(x): return x[0] == Game.pid).map(func(x): return x[1].u)
+	if mi < 0 and born != "" and born != str(src.get("u", "")):
+		var f := Game.find(born)
+		if not f.is_empty() and f[0] == "bf":
+			return [born]
+	return _me()
+
 func _me() -> Array:
 	return [src.u] if not Game.find(src.get("u", "")).is_empty() else []
 
 ## Las mías a las que se refiere el texto: ~, each creature, target...
 func _mine(w: String, title: String) -> Array:
-	if w in ["~", "it"]:
+	if w == "it":
+		return _it()
+	if w == "~":
 		return _me()
+	if w in ["that creature", "that permanent", "that land", "that artifact", "that token", "that vehicle"]:
+		var head := cur.substr(0, int(doing[0].a) if doing.size() == 2 else 0)
+		if (head.contains("target ") or head.contains("choose")) and last.size() > 0:
+			return last.filter(func(x): return x[0] == Game.pid).map(func(x): return x[1].u)
+		var bf := Game.find(born) if born != "" else []
+		if not bf.is_empty() and bf[0] == "bf":
+			return [born]
 	if w in ["equipped creature", "enchanted creature"]:
 		return [src.a] if src.has("a") else []
 	if w.ends_with("you control") and not w.contains("target") and not w.begins_with("a") and not w.contains("creatures you control") and not w.contains("each creature") and not w.contains("other creature"):
@@ -1025,6 +1056,7 @@ func _do(k: String, m: PackedStringArray) -> void:
 					while is_instance_valid(c) and not c.is_queued_for_deletion():
 						await get_tree().process_frame
 		"prolif":
+			Watch._fire("prolif", Game.pid, {})
 			if not _twice and Extra.said().contains("if you would proliferate, proliferate twice instead"):
 				_twice = true
 				await _do("prolif", m)
@@ -1114,7 +1146,7 @@ func _do(k: String, m: PackedStringArray) -> void:
 			for q in Game.players():
 				_send(q, {"act": "wipe", "to_ex": m[1] == "exile"})
 		"untap":
-			var u: Array = _me() if m[1] in ["~", "it"] else Game.me.zones.bf.filter(func(c): return Watch._types(c).contains("Land") if m[1].contains("land") else Game.is_creature(c)).map(func(c): return c.u)
+			var u: Array = (_it() if m[1] == "it" else _me()) if m[1] in ["~", "it"] else Game.me.zones.bf.filter(func(c): return Watch._types(c).contains("Land") if m[1].contains("land") else Game.is_creature(c)).map(func(c): return c.u)
 			Game.edit(u, func(c): c.t = false, "endereza %s.")
 			Game.act("tap", u.size())
 		"tapme":
@@ -1131,7 +1163,7 @@ func _do(k: String, m: PackedStringArray) -> void:
 		"sac":
 			var pre := m[1].strip_edges()
 			if m[2] in ["~", "it"]:
-				Game.move(_me(), "gy", {"sac": true})
+				Game.move(_it() if m[2] == "it" else _me(), "gy", {"sac": true})
 				return
 			for q in await _who(pre):
 				if q != Game.pid:
@@ -1185,7 +1217,9 @@ func _more_of(kind: String, n: int) -> int:
 		var x := Combat.text(c)
 		if kind == "token":
 			for l in x.split("\n"):
-				if Combat.rx("(?:would create|would be created)[^.]*tokens?|tokens? would be created").search(l) and not l.contains("opponent"):
+				if Combat.rx("creature tokens would be created under your control, three times that many").search(l):
+					n *= 3
+				elif Combat.rx("(?:would create|would be created)[^.]*tokens?|tokens? would be created").search(l) and not l.contains("opponent"):
 					if l.contains("twice that many"):
 						n *= 2
 					elif l.contains("three times that many"):
@@ -1444,7 +1478,7 @@ func _more(k: String, m: PackedStringArray) -> bool:
 				Game.edit(got.map(func(x): return x[1].u), func(c): c.t = false, "endereza %s.")
 				Game.act("tap", got.size())
 		"pumpq":
-			var u := _me() if m[1] in ["~", "it"] else (await _one(m[1], "¿A cuál?")).filter(func(x): return x[0] == Game.pid).map(func(x): return x[1].u)
+			var u := (_it() if m[1] == "it" else _me()) if m[1] in ["~", "it"] else (await _one(m[1], "¿A cuál?")).filter(func(x): return x[0] == Game.pid).map(func(x): return x[1].u)
 			if u.size() > 0:
 				Game.pump(u, int(m[2]), int(m[3]))
 				Game.edit(u, func(c): c["gt"] = m[4].trim_suffix(",").capitalize().left(1) + m[4].trim_suffix(",").substr(1) + ".")
@@ -1899,7 +1933,7 @@ func _rule(k: String, m: PackedStringArray) -> bool:
 				for x in (last if m[1].begins_with("that") else await _one(m[1], "¿Qué sale de fase?", _many(m[1]))):
 					_send(x[0], {"act": "phase", "u": [x[1].u]})
 		"evade":
-			var u: Array = _me() if m[1] in ["~", "it"] else []
+			var u: Array = (_it() if m[1] == "it" else _me()) if m[1] in ["~", "it"] else []
 			if m[1].begins_with("creatures you control"):
 				u = Game.me.zones.bf.filter(Game.is_creature).map(func(c): return c.u)
 			elif m[1] in ["equipped creature", "enchanted creature"] and src.has("a"):

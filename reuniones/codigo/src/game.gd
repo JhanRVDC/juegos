@@ -302,6 +302,10 @@ func obey(e: Dictionary) -> void:
 			for u in mine.call(e.u):
 				if self == Game and not find(u).is_empty():
 					W._fire("hurt", pid, {"c": _pub(find(u)[2]), "n": int(e.get("n", 0))})
+		"blocked":
+			for u in mine.call(e.u):
+				if self == Game and not find(u).is_empty():
+					W._fire("blocked", pid, {"c": _pub(find(u)[2])})
 		"rad":
 			me["rad"] = maxi(0, int(me.get("rad", 0)) + int(e.n))
 			_commit()
@@ -400,7 +404,11 @@ func obey(e: Dictionary) -> void:
 		"draw":
 			draw_cards(int(e.n))
 		"mill":
-			top_to(int(e.n), "gy")
+			var twice := 1
+			for p in players():
+				if p != pid and Extra.said(p).contains("if an opponent would mill one or more cards, they mill twice that many cards instead"):
+					twice *= 2
+			top_to(int(e.n) * twice, "gy")
 		"discard":
 			for i in mini(int(e.n), me.zones.hand.size()):
 				move([me.zones.hand.pick_random().u], "gy")
@@ -1117,6 +1125,9 @@ func default_row(c: Dictionary) -> int:
 	return 2 if en.contains("Land") else 1
 
 func is_creature(c: Dictionary) -> bool:
+	if int(c.get("f", 0)) == 1 and c.has("u") and Combat.rx("(?m)^living metal").search(Combat.text(c)):
+		var lw := find_any(c.u)
+		return not lw.is_empty() and lw[0] == table.active
 	if c.has("a") and Combat.rx("(?m)^reconfigure").search(Combat.text(c)):
 		return false
 	if c.has("u") and not c.get("fd", false) and Cards.db.get(str(c.get("s", "")), {}).get("type", "").contains("God"):
@@ -1728,6 +1739,8 @@ func top_to(n: int, zone: String, fd := false) -> void:
 
 ## Resultado de un scry o surveil: orden de arriba y las que se van.
 func peeked(order: Array, away: Array, surveil: bool) -> void:
+	if self == Game:
+		W._fire.call_deferred("peek", pid, {"how": "surveil" if surveil else "scry"})
 	mark()
 	var ids: Array = order.map(func(c): return c.u)
 	var rest: Array = me.zones.lib.filter(func(c): return not ids.has(c.u))

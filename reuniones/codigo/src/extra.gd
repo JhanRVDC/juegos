@@ -50,6 +50,8 @@ static func lets(c: Dictionary, zone: String) -> Variant:
 		var t := Combat.rx("\\([^)]*\\)").sub(Combat.text(q), "", true)
 		if not t.contains(where):
 			continue
+		if zone == "gy" and t.contains("each instant and sorcery card in your graveyard has flashback") and Combat.rx("instant|sorcery").search(ty):
+			return ""
 		if zone == "gy" and t.contains("each nonland card in your graveyard has escape") and not ty.contains("land"):
 			return "exile three cards from your graveyard"
 		for m in Combat.rx("you may (play|cast) ([^.\\n]*?)from (?:the )?" + where + "([^.\\n]*)").search_all(t):
@@ -256,7 +258,7 @@ static func blessed() -> bool:
 
 # ---------------------------------------------------------------- "mientras..."
 
-const COND := "you have \\d+ or (?:more|less) life|you control (?:an?|(?:two|three|four|five|six|seven|eight|ten) or more) (?:other )?[a-z ]+?|(?:~|this [a-z]+) has (?:an?|(?:two|three|four|five|six|seven|eight|nine|ten) or more) [a-z+/0-9-]+ counters? on it|there are (?:two|three|four|five|six|seven|eight) or more [a-z ]*?cards? (?:types among cards )?in your graveyard|(?:two|three|four|five|six|seven|eight) or more cards are in your graveyard|(?:equipped|enchanted) creature is (?:attacking|blocking|legendary|an? [a-z]+|white|blue|black|red|green)|an opponent has (?:\\d+ or less life|three or more poison counters)|you have the city's blessing|you have (?:no|(?:one|two|three|four|five|six|seven) or (?:more|fewer)) cards in hand|your devotion to [a-z ]+? is (?:less|greater) than [a-z ]+|(?:~|this card) is in your graveyard(?: and you control an? [a-z]+)?|you're the monarch|it's not your turn|your life total is (?:greater|less) than (?:or equal to )?your starting life total|~ is (?:tapped|untapped|attacking|equipped|enchanted)|you've [a-z ]+ this turn"
+const COND := "you have \\d+ or (?:more|less) life|you control (?:an?|(?:two|three|four|five|six|seven|eight|ten) or more) (?:other )?[a-z ]+?|(?:~|this [a-z]+) has (?:an?|(?:two|three|four|five|six|seven|eight|nine|ten) or more) [a-z+/0-9-]+ counters? on it|there are (?:two|three|four|five|six|seven|eight) or more [a-z ]*?cards? (?:types among cards )?in your graveyard|(?:two|three|four|five|six|seven|eight) or more cards are in your graveyard|(?:equipped|enchanted) creature is (?:attacking|blocking|legendary|an? [a-z]+|white|blue|black|red|green)|an opponent has (?:\\d+ or less life|three or more poison counters)|you have the city's blessing|you have (?:no|(?:one|two|three|four|five|six|seven) or (?:more|fewer)) cards in hand|your devotion to [a-z ]+? is (?:less|greater) than [a-z ]+|(?:~|this card) is in your graveyard(?: and you control an? [a-z]+)?|you're the monarch|an opponent controls an? [a-z]+|it's not your turn|your life total is (?:greater|less) than (?:or equal to )?your starting life total|~ is (?:tapped|untapped|attacking|equipped|enchanted)|you've [a-z ]+ this turn"
 
 ## Si se cumple esa condición para la carta q, que controla p.
 static func when(t: String, q: Dictionary, p: String) -> bool:
@@ -315,6 +317,9 @@ static func when(t: String, q: Dictionary, p: String) -> bool:
 		var v := More.value("your devotion to " + m.get_string(1), q, p)
 		var n: int = num.call(m.get_string(4))
 		return m.get_string(3) != "" and v == n or (v < n if m.get_string(2) == "less" else v > n)
+	m = Combat.rx("^an opponent controls an? ([a-z]+)").search(t)
+	if m:
+		return Game.players().any(func(o): return o != p and Game.state(o).get("zones", {}).get("bf", []).any(func(c): return Watch._types(c).to_lower().contains(m.get_string(1))))
 	if t.contains("monarch"):
 		return s.get("monarch", false)
 	if t == "it's not your turn":
@@ -402,6 +407,9 @@ static func wards(c: Dictionary, p: String) -> Array:
 	var own := Combat.rx("(?:^|\\n|, )" + rw).search(Combat.text(c))
 	if own and not Aura.blank(c):
 		o.append(own.get_string(1))
+		var also := Combat.rx("(?:^|\\n)ward—(?:\\{[^}]+\\})+, (pay \\d+ life)").search(Combat.text(c))
+		if also:
+			o.append(also.get_string(1))
 	for q in Game.state(p).get("zones", {}).get("bf", []):
 		for m in Combat.rx("(?m)^(?:[a-z ]+ — )?(equipped creature|enchanted creature|(?:other )?[a-z ]+? you control(?: with counters on them)?) (?:gets? [^ ]+ and )?ha(?:s|ve) [^\"\\n]*?\"?" + rw).search_all(Combat.text(q)):
 			var w := m.get_string(1)

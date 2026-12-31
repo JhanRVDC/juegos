@@ -699,14 +699,23 @@ static func moved() -> void:
 	seen = now
 	if turn:
 		_report(owed().duplicate())
+	# maná de un color que no se pierde (Omnath, Electro, Ashling...)
+	var hold: Array = Combat.rx("don't lose unspent (white|blue|black|red|green) mana").search_all(Extra.said()).map(func(m): return Aura.COL[m.get_string(1)])
+	if total(pool()) > 0 and hold.size() > 0:
+		var l := keys().filter(func(k): return hold.has(k))
+		if l.size() < keys().size():
+			_put(l)
+			Game._commit()
+		return
 	if total(pool()) > 0 and Combat.rx("don't lose (this|unspent)|doesn't empty|don't empty|unspent [a-z]* ?mana").search(_mine().replace("losing unspent mana", "").replace("would lose unspent mana", "")) == null:
 		var all := ""
 		for p in Game.players():
 			if Extra.said(p).contains("a player losing unspent mana causes that player to lose that much life"):
 				all = p
 		var had := total(pool())
-		if Extra.said().contains("if you would lose unspent mana, that mana becomes black instead"):
-			_put(keys().map(func(_k): return "B"))
+		var turns := Combat.rx("if you would lose unspent mana, that mana becomes (white|blue|black|red|green) instead").search(Extra.said())
+		if turns:
+			_put(keys().map(func(_k): return Aura.COL[turns.get_string(1)]))
 			Game._commit()
 			return
 		_put([])

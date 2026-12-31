@@ -170,7 +170,7 @@ static func parse(oracle: String, card_name: String) -> Array:
 	var paren := RegEx.create_from_string("\\([^)]*\\)")
 	var quote := RegEx.create_from_string("\"[^\"]*\"")
 	var me := RegEx.create_from_string("(?i)\\bthis (card|creature|artifact|enchantment|land|planeswalker|permanent|aura|equipment|vehicle|token|saga|spacecraft)\\b")
-	var rx := RegEx.create_from_string("^(?:[^.]{1,40} — )?(When|Whenever|At) (.+)$")
+	var rx := RegEx.create_from_string("^(?:\\d+\\+ \\| )?(?:[^.]{1,40} — )?(When|Whenever|At) (.+)$")
 	var i := -1
 	var nick := card_name.split(",")[0]
 	for raw in oracle.split("\n"):
@@ -242,7 +242,7 @@ static func parse(oracle: String, card_name: String) -> Array:
 		if eff.strip_edges() != "":
 			out.append({"i": i, "quiet": quiet, "ct": raw_cond.contains("chosen type"), "eff": eff, "evs": evs, "kinds": kinds, "once": eff.contains("only once each turn"), "need": _need(eff),
 				"when": eff.strip_edges() if eff.strip_edges().begins_with("if ") else "",
-				"cmd": low.contains("in the command zone"), "gy": low.contains("~ from your graveyard") or low.contains("~ is in your graveyard")})
+				"st": int(l.get_slice("+ |", 0)) if RegEx.create_from_string("^\\d+\\+ \\|").search(l) else 0, "cmd": low.contains("in the command zone"), "gy": low.contains("~ from your graveyard") or low.contains("~ is in your graveyard")})
 	return out
 
 ## Cuántas cartas hay que robar, si el texto lo dice con un número.
@@ -356,6 +356,16 @@ static func condition(c: String, raw: String) -> Array:
 		if o3.any(func(e): return not e.e in ["cast", "enter"]):
 			return []
 		return o3.map(func(e): return e.merged({"from": z}))
+	if RegEx.create_from_string("^you (?:scry or surveil|surveil or scry|scry|surveil)$").search(c):
+		return [{"e": "peek", "how": c}]
+	if c == "you proliferate":
+		return [{"e": "prolif"}]
+	if c == "you commit a crime":
+		return [{"e": "crime"}]
+	if RegEx.create_from_string("^(~|a creature you control|[a-z ]+ you control|equipped creature|enchanted creature) becomes blocked$").search(c):
+		return [{"e": "blocked", "self": c.begins_with("~"), "worn": c.begins_with("e"), "f": _filter(c, raw)}]
+	if c.contains("attacks alone"):
+		return [{"e": "attack", "alone": true, "self": c.begins_with("~"), "worn": c.begins_with("equipped") or c.begins_with("enchanted"), "f": _filter(c, raw)}]
 	if RegEx.create_from_string("^one or more (?:nonland )?cards are milled").search(c):
 		return [{"e": "mill", "nl": c.contains("nonland")}]
 	if RegEx.create_from_string("(?:is|are) dealt (?:combat )?damage").search(c) and not c.contains("player") and not c.contains("opponent"):
@@ -778,6 +788,8 @@ func _fire(kind: String, who: String, d: Dictionary) -> void:
 		if muted.has(s.n):
 			continue
 		for t in triggers(s):
+			if int(t.get("st", 0)) > int(s.get("c", {}).get("carga", 0)):
+				continue
 			if t.get("quiet", false) and Game.me.mode != "auto":
 				continue
 			if i >= here and i < gy0 and not t.cmd or i >= gy0 and not t.gy:
@@ -794,6 +806,10 @@ func _fire(kind: String, who: String, d: Dictionary) -> void:
 					break
 
 func _match(ev: Dictionary, kind: String, who: String, d: Dictionary, s: Dictionary) -> bool:
+	if ev.get("alone", false):
+		if kind != "attack" or not d.has("c") or int(d.get("n", 0)) != 1 or who != Game.pid:
+			return false
+		return s.u == d.c.u if ev.self else (s.get("a", "") == d.c.u if ev.worn else _fits(ev.f, d.c, who, s))
 	if ev.has("from") and d.has("c"):
 		var z := str(d.c.get("from", ""))
 		if z == "" or (z == "hand" if ev.from == "!hand" else z != ev.from):
@@ -811,6 +827,12 @@ func _match(ev: Dictionary, kind: String, who: String, d: Dictionary, s: Diction
 			return s.u == d.c.u
 		"mill":
 			return int(d.n) > 0
+		"prolif", "crime":
+			return true
+		"peek":
+			return ev.how.contains(str(d.how))
+		"blocked":
+			return s.u == d.c.u if ev.self else (s.get("a", "") == d.c.u if ev.worn else _fits(ev.f, d.c, Game.pid, s))
 		"hurt":
 			return s.u == d.c.u if ev.self else (s.get("a", "") == d.c.u if ev.worn else _fits(ev.f, d.c, Game.pid, s))
 		"untapped":

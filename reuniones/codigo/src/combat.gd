@@ -13,7 +13,12 @@ static func text(c: Dictionary) -> String:
 	if c.has("x"):
 		return str(c.x.get("text", "")).to_lower()
 	var f := Cards.face(str(c.get("s", "")), int(c.get("f", 0)))
-	return Kin.fill(c, str(f.get("or", f.get("text", ""))).to_lower())
+	var t := str(f.get("or", f.get("text", ""))).to_lower()
+	if t.contains("+ | "):
+		# estación: cada línea vale a partir de tantos contadores de carga
+		var have := int(c.get("c", {}).get("carga", 0))
+		t = "\n".join(Array(t.split("\n")).filter(func(l): return not l.contains("+ | ") or have >= int(l.get_slice("+", 0))).map(func(l): return l.get_slice("+ | ", 1) if l.contains("+ | ") else l))
+	return Kin.fill(c, t)
 
 static var _rx := {}
 static func rx(p: String) -> RegEx:
@@ -119,6 +124,8 @@ static func can_block(b: Dictionary, a: Dictionary) -> bool:
 		var gv := rx("creatures you control with power (\\d+) or less can't be blocked by creatures with power (\\d+) or greater").search(Extra.said(af[0]))
 		if gv and Watch.power(a) <= int(gv.get_string(1)) and Watch.power(b) >= int(gv.get_string(2)):
 			return false
+	if has(a, "fear") and not Watch._types(b).contains("Artifact") and not Watch._colors(b).has("B"):
+		return false
 	if has(a, "intimidate") and not Watch._types(b).contains("Artifact") and not Watch._colors(a).any(func(x): return Watch._colors(b).has(x)):
 		return false
 	for l in ["island", "swamp", "forest", "mountain", "plains"]:
@@ -145,7 +152,8 @@ static func can_block(b: Dictionary, a: Dictionary) -> bool:
 ## pairs: [[atacante, bloqueador o {}]]. Devuelve daño, muertos de cada lado, etc.
 static func resolve(pairs: Array, ab: Array, bb: Array) -> Dictionary:
 	var r := {"dmg": 0, "cmd": {}, "da": [], "db": [], "gain": 0, "poison": 0, "ha": [], "hb": []}
-	if Game.me.get("fog", "") == Game._turn_key():
+	var fg := Game.find_any(str(pairs[0][0].get("u", ""))) if pairs.size() > 0 else []
+	if Game.me.get("fog", "") == Game._turn_key() and not (fg.size() > 0 and Combat.rx("(?:combat )?damage (?:that would be dealt by creatures you control )?can't be prevented").search(Extra.said(fg[0]))):
 		return r
 	var fo := Game.find_any(str(pairs[0][0].get("u", ""))) if pairs.size() > 0 else []
 	var foe: String = fo[0] if fo.size() > 0 else ""

@@ -6,7 +6,7 @@ extends RefCounted
 ## [como sale en las cartas, como se enseña]
 const KW := [["flying", "Volar"], ["haste", "Prisa"], ["trample", "Arrollar"], ["vigilance", "Vigilancia"], ["lifelink", "Vínculo vital"],
 	["deathtouch", "Toque mortal"], ["first strike", "Dañar primero"], ["double strike", "Dañar dos veces"], ["menace", "Amenaza"], ["reach", "Alcance"],
-	["hexproof", "Antimaleficio"], ["indestructible", "Indestructible"], ["infect", "Infectar"], ["shroud", "Velo"]]
+	["hexproof", "Antimaleficio"], ["indestructible", "Indestructible"], ["infect", "Infectar"], ["shroud", "Velo"], ["fear", "Miedo"], ["intimidate", "Intimidar"], ["skulk", "Escurrirse"], ["wither", "Marchitar"]]
 const ODD := {"elves": "elf", "wolves": "wolf", "dwarves": "dwarf", "zombies": "zombie", "faeries": "faerie", "allies": "ally", "mercenaries": "mercenary", "myr": "myr", "merfolk": "merfolk", "eldrazi": "eldrazi", "samurai": "samurai", "pegasi": "pegasus", "fungi": "fungus", "octopuses": "octopus", "phoenixes": "phoenix", "sphinxes": "sphinx", "lammasu": "lammasu"}
 const ODDER := ["tapped", "untapped", "attacking", "blocking", "blocked", "unblocked", "modified", "enchanted", "equipped", "multicolored", "monocolored", "colorless", "face-down", "historic", "commander", "commanders", "goaded", "of", "the", "chosen", "type", "color", "with", "that", "your", "team", "suspected", "saddled", "paired", "kicked", "basic", "snow", "outlaw", "outlaws", "each", "all", "other"]
 const COL := {"white": "W", "blue": "U", "black": "B", "red": "R", "green": "G"}
@@ -45,6 +45,15 @@ static func parse(t: String) -> Array:
 			if two:
 				out.append_array(parse(two.get_string(1) + " you control " + two.get_string(3)))
 				s = "other " + two.get_string(2) + " you control " + two.get_string(3)
+			s = s.replace("creatures you control also get", "creatures you control get")
+			var ench := Combat.rx("^(other )?creatures you control that are (enchanted|equipped|enchanted or equipped|modified|tapped|untapped|legendary) (.+)$").search(s)
+			if ench:
+				s = ench.get_string(1) + {"enchanted or equipped": "modified"}.get(ench.get_string(2), ench.get_string(2)) + " creatures you control " + ench.get_string(3)
+			# "esqueletos y zombis tuyos": dos efectos
+			var pair := Combat.rx("^([a-z]+s) and ([a-z]+s) you control ((?:gets?|have|has) .+)$").search(s)
+			if pair and not pair.get_string(1) in ["artifacts", "creatures", "lands", "enchantments", "planeswalkers"]:
+				out.append_array(parse(pair.get_string(1) + " you control " + pair.get_string(3)))
+				s = pair.get_string(2) + " you control " + pair.get_string(3)
 			if s.begins_with("commander creatures you own"):
 				s = s.replace("you own", "you control")
 			var wd := Combat.rx("^[a-z0-9' ]+ — (as long as|~ |creatures|equipped|this )").search(s)
@@ -116,7 +125,7 @@ static func parse(t: String) -> Array:
 					e.need.append("ctr")
 					noun = "creatures"
 					side = "you control"
-				for zz in [["commander ", "cm"], ["modified ", "mod"], ["nonlegendary ", "!legendary"], ["non-human ", "!human"], ["equipped ", "eq"], ["enchanted ", "en"]]:
+				for zz in [["commander ", "cm"], ["modified ", "mod"], ["nonlegendary ", "!legendary"], ["non-human ", "!human"], ["equipped ", "eq"], ["enchanted ", "en"], ["tapped ", "tp"], ["untapped ", "up"], ["other tapped ", "tp"], ["other untapped ", "up"]]:
 					if noun.begins_with(zz[0]):
 						e.need.append(zz[1])
 						noun = noun.trim_prefix(zz[0])
@@ -250,6 +259,9 @@ static func _reach(x: Array, c: Dictionary, p: String) -> bool:
 				return false
 		elif n.begins_with("!"):
 			if _type(c).contains(n.substr(1)):
+				return false
+		elif n in ["tp", "up"]:
+			if bool(c.get("t", false)) != (n == "tp"):
 				return false
 		elif n == "cm":
 			if not c.get("cm", false):

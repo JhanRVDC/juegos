@@ -793,6 +793,9 @@ func _defend() -> void:
 		commander_damage(u, r.cmd[u])
 	if r.db.size() > 0:
 		move(r.db, "gy")
+	var held: Array = pairs.filter(func(q): return not q[1].is_empty()).map(func(q): return q[0].u)
+	if held.size() > 0:
+		tell(from, {"act": "blocked", "u": held}, "ask")
 	if r.ha.size() > 0:
 		tell(from, {"act": "hurt", "u": r.ha}, "ask")
 	if r.gain > 0:
