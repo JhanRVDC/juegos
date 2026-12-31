@@ -21,7 +21,7 @@ func _ready() -> void:
 	Lang.start(Game.profile.get("lang", ""))
 	Boot.look_web()
 	var again := Timer.new()
-	again.wait_time = 1200
+	again.wait_time = 300
 	again.autostart = true
 	again.timeout.connect(func(): if Boot.progress < 0: Boot.look_web())
 	add_child(again)
@@ -84,12 +84,17 @@ func _look_updates() -> void:
 
 var bar: PanelContainer
 var bar_hidden := false
+var _told := 0
 
 ## Aviso de versión nueva, encima de cualquier pantalla.
 func _update_bar() -> void:
 	# en plena partida no molesta: sale al volver al menú
 	if kind == "table" and Boot.progress < 0 and Boot.error == "" and Boot.offer.get("from", "") == "web":
 		return
+	# "Luego" vale para esa versión: si sale otra, se vuelve a avisar
+	if int(Boot.offer.get("code", 0)) > _told:
+		_told = int(Boot.offer.code)
+		bar_hidden = false
 	if bar_hidden and Boot.progress < 0:
 		return
 	if bar:
