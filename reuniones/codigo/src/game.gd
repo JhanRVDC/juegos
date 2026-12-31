@@ -1729,6 +1729,8 @@ func copy_card(src: Dictionary, count := 1) -> void:
 		c.u = _uid()
 		c.o = pid
 		c["k"] = true
+		if not src.get("k", false) or src.get("cp", false):
+			c["cp"] = true
 		if src.has("f"):
 			c["f"] = src.f
 		c["r"] = default_row(c)

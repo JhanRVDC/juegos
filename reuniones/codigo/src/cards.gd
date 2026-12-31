@@ -196,6 +196,18 @@ func image(id: String, i := 0, kind := "img") -> Texture2D:
 	_pump()
 	return null
 
+## La ilustración de una carta solo por su número de Scryfall, aunque no se conozca aún la carta.
+func art_of(sid: String) -> Texture2D:
+	var key := sid + "_0_art"
+	if tex.has(key):
+		return tex[key]
+	if sid.length() != 36 or img_fail.get(key, 0) > Time.get_ticks_msec():
+		return null
+	tex[key] = null
+	img_queue.push_front([key, "https://cards.scryfall.io/art_crop/front/%s/%s/%s.jpg" % [sid[0], sid[1], sid]])
+	_pump()
+	return null
+
 func _pump() -> void:
 	while img_busy < 6 and img_queue.size() > 0:
 		_load(img_queue.pop_front())
@@ -496,6 +508,8 @@ func _web_error(r: Dictionary, site: String) -> String:
 
 ## Lee un mazo por su enlace: {name, by, src, rows} o {error}
 func read_link(kind: String, id: String) -> Dictionary:
+	if kind == "pack":
+		return Pack.deck(id)
 	if kind == "moxfield":
 		var r := await _web(moxfield + "/v3/decks/all/" + id)
 		if not r.get("json") is Dictionary:
@@ -884,14 +898,20 @@ func rival_deck(b: int, say: Callable, skip: Array, near := 0.0) -> Dictionary:
 	var have: Array = Array(DirAccess.get_files_at(RIVALS + str(b))).filter(func(f): return f.ends_with(".json") and not skip.has(f))
 	if have.size() >= 8 or (have.size() > 3 and randf() < 0.5):
 		return _nearest(b, have, near)
-	var r := await _web("https://archidekt.com/api/decks/v3/?deckFormat=3&edhBracket=%d&orderBy=-viewCount&page=%d" % [4 if b == 5 and randf() < 0.3 else b, randi_range(1, 4)])
-	var j = r.get("json")
+	# de los guardados si hay; si no, se busca en la web
+	var near_by: Array = Pack.find("", 4 if b == 5 and randf() < 0.3 else b)
+	var j = null
+	if near_by.size() > 0:
+		j = {"results": near_by.map(func(d): return {"id": int(d.id), "name": d.n, "size": 100, "private": false})}
+	else:
+		var r := await _web("https://archidekt.com/api/decks/v3/?deckFormat=3&edhBracket=%d&orderBy=-viewCount&page=%d" % [4 if b == 5 and randf() < 0.3 else b, randi_range(1, 4)])
+		j = r.get("json")
 	if j is Dictionary and j.get("results") is Array:
 		var l: Array = j.results.filter(func(x): return int(x.size) == 100 and not x.private and not have.has("%d.json" % int(x.id)) and not skip.has("%d.json" % int(x.id)))
 		l.shuffle()
 		for x in l.slice(0, 4):
 			say.call("Trayendo «%s»..." % str(x.name).left(40))
-			var meta := await read_link("archidekt", str(int(x.id)))
+			var meta := await read_link("pack" if near_by.size() > 0 else "archidekt", str(int(x.id)))
 			if meta.has("error"):
 				continue
 			var res := await resolve_rows(meta.rows, Game.profile.cards, func(_t): pass)

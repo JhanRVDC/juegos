@@ -188,8 +188,12 @@ func _paint() -> void:
 			_badge("Ataca a " + Game.pname(data.atk), Vector2(s.x / 2, 0), Vector2(0.5, 0), UI.DANGER, Color.WHITE, 15 * u)
 		if data.get("note", "") != "":
 			_badge(data.note, Vector2(s.x / 2, s.y * 0.62), Vector2(0.5, 0), UI.INK, Color.WHITE, 15 * u)
+		var low := s.y
+		var what := mark()
+		if what != "" and not buried:
+			low -= _mark(what, s, u)
 		if data.has("o") and data.o != owner_pid:
-			_badge("de " + Game.pname(data.o), Vector2(0, s.y), Vector2(0, 1), UI.INK, UI.TEXT, 14 * u)
+			_badge("de " + Game.pname(data.o), Vector2(0, low), Vector2(0, 1), UI.INK, UI.TEXT, 14 * u)
 		if data.get("nu", false):
 			_badge("No endereza", Vector2(s.x / 2, s.y * 0.78), Vector2(0.5, 0), UI.INK, UI.TEXT, 14 * u)
 		over.draw_set_transform(Vector2.ZERO)
@@ -200,6 +204,40 @@ func _paint() -> void:
 		var b := UI.box(Color.TRANSPARENT, int(s.x * 0.05), 0, maxi(2, int(3 * u)), UI.LIGHT)
 		b.draw_center = false
 		over.draw_style_box(b, Rect2(Vector2.ZERO, s).grow(2))
+
+## "copia", "ficha" o "": lo que no es una carta de verdad del mazo.
+func mark() -> String:
+	if data.has("was") or data.get("cp", false):
+		return "copia"
+	if data.get("k", false) and not (data.has("x") and str(data.x.get("type", "")) == "Emblem"):
+		return "ficha"
+	return ""
+
+const COPY := Color("58c4d0")
+const TOKEN := Color("e9e2d0")
+
+## Borde de color y una etiqueta con dibujo: dos cartas para las copias, una moneda para las fichas.
+func _mark(what: String, s: Vector2, u: float) -> float:
+	var col := COPY if what == "copia" else TOKEN
+	var b := UI.box(Color.TRANSPARENT, int(s.x * 0.05), 0, maxi(2, int(2.4 * u)), col)
+	b.draw_center = false
+	over.draw_style_box(b, Rect2(Vector2.ZERO, s))
+	var f := maxi(11, int(13 * u))
+	var h := f * 1.35
+	var t := Lang.x("Copia" if what == "copia" else "Ficha") if s.x > 74 else ""
+	var w := h * 1.05 + (UI.bold.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, f).x + f * 0.45 if t != "" else 0.0)
+	over.draw_style_box(UI.box(col, int(f * 0.2)), Rect2(0, s.y - h, w, h))
+	var c := Vector2(h * 0.52, s.y - h * 0.5)
+	if what == "copia":
+		var q := Vector2(h * 0.36, h * 0.5)
+		over.draw_rect(Rect2(c - q / 2 + Vector2(-h * 0.1, -h * 0.07), q), UI.INK, false, maxf(1.0, h * 0.07))
+		over.draw_rect(Rect2(c - q / 2 + Vector2(h * 0.1, h * 0.07), q), UI.INK)
+	else:
+		over.draw_circle(c, h * 0.3, UI.INK, true, -1, true)
+		over.draw_circle(c, h * 0.17, col, true, -1, true)
+	if t != "":
+		over.draw_string(UI.bold, Vector2(h * 1.02, s.y - h * 0.5 + f * 0.35), t, HORIZONTAL_ALIGNMENT_LEFT, -1, f, UI.INK)
+	return h + 2
 
 ## El aviso de trigger olvidado: solo un signo de exclamación amarillo.
 static func sign_at(c: Control, q: Vector2, r: float, turned := false) -> void:

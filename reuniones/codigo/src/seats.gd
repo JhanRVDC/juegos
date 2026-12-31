@@ -28,7 +28,7 @@ func _draw() -> void:
 	var ps: Array = Game.players().filter(func(p): return Game.online(p))
 	ps.erase(Game.pid)
 	ps.push_front(Game.pid)
-	var n := maxi(4, ps.size())
+	var n := maxi(4, mini(6, ps.size() + 1))
 	for i in n:
 		var a := PI / 2 + TAU * i / n
 		var p := c + Vector2(cos(a), sin(a)) * r * 0.76

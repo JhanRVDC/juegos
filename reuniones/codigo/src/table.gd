@@ -2286,7 +2286,10 @@ static func toggle_full() -> void:
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED if f else DisplayServer.WINDOW_MODE_FULLSCREEN)
 
 func help() -> void:
-	var v := UI.dialog(self, "Cómo se maneja", 760)
+	help_on(self)
+
+static func help_on(on: Control) -> void:
+	var v := UI.dialog(on, "Cómo se maneja", 760)
 	var g := GridContainer.new()
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 24)

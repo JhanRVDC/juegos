@@ -75,7 +75,7 @@ func sync() -> void:
 	cm.set_shader_parameter("stitch", Color(UI.LIGHT, 1.0 if active else 0.5))
 	cm.set_shader_parameter("lit", 1.0 if active else 0.0)
 	modulate = Color(0.6, 0.6, 0.6) if s.dead else Color.WHITE
-	info_w = clampf(size.x * 0.16, 122.0, 190.0)
+	info_w = clampf(size.x * 0.16, 98.0 if size.x < 340 else 122.0, 190.0)
 	cm.set_shader_parameter("left", info_w)
 	var ph := minf((size.y - 126) / 2.0 - 6, (info_w - 22) / 2.0 * CardView.RATIO)
 	var pw := ph / CardView.RATIO
@@ -99,7 +99,7 @@ func sync() -> void:
 	top_frame.queue_redraw()
 
 func _layout(s: Dictionary) -> void:
-	rows_rect = Rect2(info_w + 14, 12, size.x - info_w - 30, size.y - 24)
+	rows_rect = Rect2(info_w + 14, 12, size.x - info_w - (22 if size.x < 340 else 30), size.y - 24)
 	var rows: Array = [[], [], []]
 	var att := {}
 	var free: Array = []
@@ -154,7 +154,7 @@ func _layout(s: Dictionary) -> void:
 			slot += 7
 			if k + 1 < rows[r].size():
 				var n: Dictionary = rows[r][k + 1]
-				if n.s == c.s and n.n == c.n and n.t == c.t and _plain(c, att) and _plain(n, att):
+				if _twin(n, c, att):
 					slot = minf((h if c.t else cw) * 0.3, cw * 0.9 / maxf(1, pile_of[c.u].size() - 1))
 			slot += att.get(c.u, []).size() * cw * 0.36
 			steps.append(slot)
@@ -175,9 +175,9 @@ func _layout(s: Dictionary) -> void:
 				var pos := Vector2(x + vw / 2.0 + (q + 1) * cw * 0.36 * k_sc, cy - h * 0.06)
 				seq.append([a[q][0], a[q][1], pos - Vector2(cw, h) / 2, Vector2(cw, h)])
 				_nested(a[q][0], att, pos, Vector2(cw, h), seq)
-			var same: bool = k > 0 and rows[r][k - 1].s == c.s and rows[r][k - 1].n == c.n and rows[r][k - 1].t == c.t and _plain(c, att) and _plain(rows[r][k - 1], att)
+			var same: bool = k > 0 and _twin(rows[r][k - 1], c, att)
 			run = run + 1 if same else 1
-			var goes: bool = k + 1 < rows[r].size() and rows[r][k + 1].s == c.s and rows[r][k + 1].n == c.n and rows[r][k + 1].t == c.t and _plain(rows[r][k + 1], att) and _plain(c, att)
+			var goes: bool = k + 1 < rows[r].size() and _twin(rows[r][k + 1], c, att)
 			seq.append([c, pid, Vector2(x + vw / 2.0, cy) - Vector2(cw, h) / 2, Vector2(cw, h), 0 if goes else run])
 			x += steps[k] * k_sc
 	# las que su dueño ha colocado a mano, donde las dejó
@@ -246,7 +246,7 @@ var homes := {}
 
 ## ¿Son iguales y sin nada que las distinga?
 func _twin(a: Dictionary, b: Dictionary, att := {}) -> bool:
-	return a.s == b.s and a.n == b.n and a.t == b.t and a.get("im", "") == b.get("im", "") and a.get("bp", []) == b.get("bp", []) and a.get("bt", []) == b.get("bt", []) and _plain(a, att) and _plain(b, att)
+	return a.has("was") == b.has("was") and a.get("cp", false) == b.get("cp", false) and a.s == b.s and a.n == b.n and a.t == b.t and a.get("im", "") == b.get("im", "") and a.get("bp", []) == b.get("bp", []) and a.get("bt", []) == b.get("bt", []) and _plain(a, att) and _plain(b, att)
 
 ## Junta las fichas iguales de una fila aunque hayan entrado en momentos distintos.
 func _together(l: Array, att: Dictionary) -> Array:

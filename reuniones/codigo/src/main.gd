@@ -1,6 +1,8 @@
 extends Control
 ## Portada, mazos y sala de espera.
 
+const MOST := 6   # jugadores que caben en una mesa
+
 var screen: Control
 var kind := ""
 var joined_at := 0.0
@@ -30,7 +32,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -129,37 +131,6 @@ func _row(sep := 10) -> HBoxContainer:
 
 # ---------------------------------------------------------------- portada
 
-const FADE := """
-shader_type canvas_item;
-varying vec2 p;
-""" + UI.ART + """
-uniform vec2 box = vec2(700.0, 900.0);
-uniform vec3 deep : source_color = vec3(0.10, 0.063, 0.047);
-void vertex(){ p = VERTEX / box; }
-void fragment(){
-	vec2 ts = 1.0 / TEXTURE_PIXEL_SIZE;
-	float asp = ts.x / ts.y;
-	float k = max(0.0, log2(ts.x / 626.0));
-	float tall = box.x / asp / box.y;
-	vec2 uv = vec2(p.x, p.y / tall);
-	vec2 wide = (p - 0.5) * vec2(min(1.0, tall), min(1.0, 1.0 / tall)) + 0.5;
-	vec3 c = mix(art_clean(TEXTURE, clamp(uv, 0.0, 1.0), k), art_soft(TEXTURE, wide, k), smoothstep(0.72, 1.0, uv.y));
-	float top = 1.0 - smoothstep(0.0, 0.42, p.y);
-	float low = smoothstep(0.36, 0.72, p.y);
-	c *= 1.0 - 0.58 * top;
-	c = mix(c, deep, low * 0.94);
-	COLOR = vec4(c, 1.0);
-}"""
-var hero: TextureRect
-var hero_id := ""
-
-func _show_hero(id: String) -> void:
-	hero_id = id
-	if hero and is_instance_valid(hero):
-		var t: Texture2D = Cards.big_art(id)
-		hero.texture = t if t or id != "" else load("res://portada.jpg")
-		hero.visible = hero.texture != null
-
 var back: Control
 
 ## Pone los colores que tenga elegidos esta cuenta.
@@ -230,130 +201,12 @@ func _styles() -> void:
 
 func home() -> void:
 	_dress()
-	var root := Control.new()
-	_swap(root, "home")
-	if not Boot.offer.is_empty():
-		_update_bar.call_deferred()
-	hero = TextureRect.new()
-	hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	hero.stretch_mode = TextureRect.STRETCH_SCALE
-	hero.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	hero.mouse_filter = MOUSE_FILTER_IGNORE
-	hero.anchor_bottom = 1
-	hero.anchor_right = 0.42
-	var sm := ShaderMaterial.new()
-	sm.shader = Shader.new()
-	sm.shader.code = FADE
-	sm.set_shader_parameter("deep", UI.DEEP)
-	hero.material = sm
-	hero.resized.connect(func(): sm.set_shader_parameter("box", hero.size))
-	root.add_child(hero)
-	var up := func(k: String):
-		if hero_id != "" and k.begins_with(hero_id) and k.ends_with("art"):
-			_show_hero(hero_id)
-	Cards.image_ready.connect(up)
 	if Game.profile.get("lang", "") != "" and Game.profile.lang != Lang.now:
 		Lang.use(Game.profile.lang)
-	root.tree_exiting.connect(func(): Cards.image_ready.disconnect(up))
-	var first := ""
-	for d in Cards.list_decks():
-		for c in d.cards:
-			if c.cmd and (first == "" or d.name == Game.profile.get("last", "")):
-				first = c.id
-	_show_hero(first)
-
-	var lm := _margin(48)
-	lm.anchor_right = 0.42
-	lm.anchor_bottom = 1
-	root.add_child(lm)
-	var l := _col(12)
-	lm.add_child(l)
-	var tt := VBoxContainer.new()
-	tt.add_theme_constant_override("separation", -30)
-	l.add_child(tt)
-	for w in ["Reuniones", "Mágicas"]:
-		tt.add_child(UI.label(w, 68, UI.TEXT, UI.display))
-	var sp := Control.new()
-	sp.size_flags_vertical = SIZE_EXPAND_FILL
-	l.add_child(sp)
-	var who := _row(14)
-	l.add_child(who)
-	var av := Avatar.new(Game.profile.name, Game.profile.get("art", ""))
-	av.custom_minimum_size = Vector2(58, 58)
-	who.add_child(av)
-	var nm := UI.label(Game.profile.name if Game.profile.name != "" else "Sin nombre", 28, UI.TEXT, UI.display)
-	nm.size_flags_horizontal = SIZE_EXPAND_FILL
-	nm.clip_text = true
-	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	who.add_child(nm)
-	var ac := UI.button("Mi cuenta", func(): pass)
-	ac.size_flags_vertical = SIZE_SHRINK_CENTER
-	ac.pressed.connect(func():
-		UI.menu(self, [["Tapete y reverso", func(): Look.open(self)], ["Estilo del menú", _styles], ["Idioma", _languages], ["Cambiar el nombre", _rename], ["Buscar actualizaciones", _look_updates], "-", ["Cambiar de persona", people]], ac.global_position + Vector2(0, ac.size.y + 4)))
-	who.add_child(ac)
-	var err := UI.label("", 17, UI.DANGER)
-	var named := func() -> bool:
-		if Game.profile.name == "":
-			_rename()
-			return false
-		return true
-	var mk := UI.button("Crear una sala", func():
-		if named.call():
-			Game.create_room()
-			lobby(), true)
-	mk.custom_minimum_size.y = 54
-	mk.add_theme_font_size_override("font_size", 21)
-	l.add_child(mk)
-	l.add_child(UI.button("Jugar contra la IA", func():
-		if named.call():
-			solo_dialog()))
-	var j := _row()
-	l.add_child(j)
-	var code := LineEdit.new()
-	code.placeholder_text = "Código de la sala"
-	code.size_flags_horizontal = SIZE_EXPAND_FILL
-	code.custom_minimum_size.y = 46
-	code.max_length = 12
-	j.add_child(code)
-	var go := func(_x = null):
-		var c := Net.clean_code(code.text)
-		if c.length() != 8:
-			err.text = "El código tiene 8 letras y números, por ejemplo KXTR-4827."
-		elif named.call():
-			Game.join_room(c)
-			lobby()
-			_route()
-	code.text_submitted.connect(go)
-	j.add_child(UI.button("Unirse", go))
-	l.add_child(err)
-	for r in Game.saved_rooms():
-		var ps: String = ", ".join(r.names) if r.names.size() > 0 else "nadie más"
-		l.add_child(UI.button("Volver a %s (con %s)" % [Net.pretty_code(r.code), ps], func():
-			if named.call():
-				Game.join_room(r.code)
-				lobby()
-				_route()))
-	var legal := UI.label("Juego de aficionados, gratuito y no oficial. Magic: The Gathering es de Wizards of the Coast, que no lo aprueba ni lo respalda. Datos e imágenes de cartas: Scryfall. Versión " + Boot.VERSION + ".", 13, UI.SOFT)
-	legal.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.add_child(legal)
-
-	var rm := _margin(48)
-	rm.anchor_left = 0.42
-	rm.anchor_right = 1
-	rm.anchor_bottom = 1
-	rm.add_theme_constant_override("margin_left", 40)
-	root.add_child(rm)
-	var r := _col(14)
-	rm.add_child(r)
-	var hh := _row()
-	r.add_child(hh)
-	var t := UI.label("Tus mazos", 34, UI.TEXT, UI.display)
-	t.size_flags_horizontal = SIZE_EXPAND_FILL
-	hh.add_child(t)
-	hh.add_child(UI.button("Crear mazo", func(): brew({})))
-	hh.add_child(UI.button("Ver mazos", explore))
-	hh.add_child(UI.button("Añadir mazo", func(): deck_editor({}, func(_d): home())))
-	r.add_child(_deck_list(func(dk): deck_editor(dk, func(_d): home()), 176, _show_hero))
+	_swap(load("res://src/home.gd").new(self), "home")
+	Pack.refresh(self)
+	if not Boot.offer.is_empty():
+		_update_bar.call_deferred()
 
 func brew(d: Dictionary) -> void:
 	var b: Control = load("res://src/brew_ui.gd").new()
@@ -446,12 +299,13 @@ func _clean_name(t: String) -> String:
 
 # ---------------------------------------------------------------- contra la IA
 
-func solo_dialog() -> void:
+## quick: con lo mismo de la última vez, sin tocar nada.
+func solo_dialog(quick := false) -> void:
 	var decks := Cards.list_decks()
 	if decks.is_empty():
 		deck_editor({}, func(_d):
 			home()
-			solo_dialog())
+			solo_dialog(quick))
 		return
 	var v := UI.dialog(self, "Jugar contra la IA", 620)
 	var g := GridContainer.new()
@@ -475,7 +329,7 @@ func solo_dialog() -> void:
 		if decks[i].name == Game.profile.get("last", ""):
 			last = i
 	var od: OptionButton = opt.call("Tu mazo", decks.map(func(d): return "%s, bracket %d, nivel %s" % [d.name, Level.measure(d).b, Level.num(Level.measure(d).lv)]), last)
-	var on: OptionButton = opt.call("Rivales", ["1", "2", "3"], int(pf.get("n", 3)) - 1)
+	var on: OptionButton = opt.call("Rivales", ["1", "2", "3", "4", "5"], int(pf.get("n", 3)) - 1)
 	var ob: OptionButton = opt.call("Bracket", range(1, 6).map(func(i): return "%d, %s" % [i, Level.NAMES[i]]), int(pf.get("b", Level.measure(decks[last]).b)) - 1)
 	var oq: OptionButton = opt.call("Sus mazos", ["Públicos de ese bracket, de Archidekt", "Los míos guardados"], int(pf.get("q", 0)))
 	var modes := ["auto", "ayudas", "manual"]
@@ -514,10 +368,12 @@ func solo_dialog() -> void:
 			used.append(d.get("file", ""))
 			riv.append({"name": names[i], "deck": d})
 		start_solo(mine, riv, b, [1.6, 1.0, 0.45][os.selected]))
+	if quick:
+		go.pressed.emit()
 
 ## Bots para las sillas libres de una sala con amigos.
 func bot_dialog() -> void:
-	var free := 4 - Game.players().filter(func(p): return Game.online(p)).size()
+	var free := MOST - Game.players().filter(func(p): return Game.online(p)).size()
 	if free < 1:
 		return
 	var decks := Cards.list_decks()
@@ -537,7 +393,7 @@ func bot_dialog() -> void:
 		o.select(clampi(sel, 0, l.size() - 1))
 		g.add_child(o)
 		return o
-	var on: OptionButton = opt.call("Cuántos", range(1, free + 1).map(func(i): return str(i)), free - 1)
+	var on: OptionButton = opt.call("Cuántos", range(1, free + 1).map(func(i): return str(i)), clampi(4 - (MOST - free), 1, free) - 1)
 	var ob: OptionButton = opt.call("Bracket", range(1, 6).map(func(i): return "%d, %s" % [i, Level.NAMES[i]]), (Level.measure(ref).b if ref.size() > 0 else 3) - 1)
 	var oq: OptionButton = opt.call("Sus mazos", ["Públicos de ese bracket, de Archidekt", "Los míos guardados"], 0)
 	var msg := UI.label("Los mueve tu ordenador: si sales de la partida, se paran hasta que vuelvas.", 16, UI.SOFT)
@@ -1213,7 +1069,7 @@ func lobby() -> void:
 		var wait: Array = ps.filter(func(p): return not Game.state(p).get("ready", false)).map(func(p): return "ti" if p == Game.pid else Game.pname(p))
 		start.visible = Game.is_host() and not Game.table.on
 		bots.visible = start.visible
-		bots.get_child(0).disabled = ps.size() >= 4 or on == 0
+		bots.get_child(0).disabled = ps.size() >= MOST or on == 0
 		fewer.visible = Net.peers.size() > 0
 		start.disabled = wait.size() > 0 or on == 0
 		if Game.me.mode == "":
@@ -1228,7 +1084,7 @@ func lobby() -> void:
 			why.text = "Todo listo. Empieza %s cuando quiera." % Game.pname(Game.table.host)
 		elif ps.size() == 1:
 			why.text = "Estás solo. Puedes empezar para probar el mazo, o esperar a tus amigos."
-		elif ps.size() < 4:
+		elif ps.size() < MOST:
 			why.text = "Sois %d. Puedes empezar ya, o esperar a que entre alguien más." % ps.size()
 		else:
 			why.text = ""
