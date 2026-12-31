@@ -280,7 +280,39 @@ func ready_deck(d: Dictionary) -> Dictionary:
 			else:
 				lack.append(l[i].cardName)
 		o[z] = good
+	await _pad(o, d)
 	return o
+
+## Si faltan cartas, el motor rechaza el mazo: el hueco se llena con tierras básicas de sus colores.
+func _pad(o: Dictionary, d: Dictionary) -> void:
+	var n := 0
+	for z in ["cards", "sideboard"]:
+		for c in o[z]:
+			n += int(c.amount)
+	var gap := 100 - n
+	if gap <= 0 or gap > 40 or o.sideboard.is_empty():
+		return
+	var ci: Array = []
+	for c in d.cards:
+		if c.get("cmd", false):
+			for x in Cards.db.get(c.id, {}).get("ci", []):
+				if not ci.has(x):
+					ci.append(x)
+	var lands: Array = ci.map(func(x): return {"W": "Plains", "U": "Island", "B": "Swamp", "R": "Mountain", "G": "Forest"}[x])
+	if lands.is_empty():
+		lands = ["Wastes"]
+	var add: Array = []
+	for i in gap:
+		var w: String = lands[i % lands.size()]
+		var at: Array = add.filter(func(c): return c.cardName == w)
+		if at.size() > 0:
+			at[0].amount += 1
+		else:
+			add.append({"cardName": w, "setCode": "", "cardNumber": "", "amount": 1})
+	var r = await ask("lookupCards", [add])
+	for i in add.size():
+		if r is Array and i < r.size() and r[i] is Dictionary:
+			o.cards.append({"cardName": str(r[i].name), "setCode": str(r[i].expansionSetCode), "cardNumber": str(r[i].cardNumber), "amount": add[i].amount})
 
 ## Crea la mesa con sus asientos. seats: [{"name", "ai", "deck"}], el primero soy yo.
 func make_table(title: String, seats: Array) -> bool:

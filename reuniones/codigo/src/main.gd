@@ -34,7 +34,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "riv", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -534,19 +534,22 @@ func start_engine(mine: Dictionary, riv: Array, skill := 2, watch := "") -> bool
 	var seat := Motor.plain_name(watch) if watch != "" else who
 	var seats: Array = [{"name": seat, "ai": watch != ""}] + riv.map(func(q): return {"name": Motor.plain_name(q.name), "ai": true})
 	if not await m.make_table("Reuniones Magicas", seats) or not await m.sit(seat, watch != "", await m.ready_deck(mine), skill):
-		return fail.call("El motor no acepta tu mazo: %s" % m.error)
+		return fail.call(Lang.x("XMage aún no tiene estas cartas de tu mazo: %s") % ", ".join(m.lack) if m.lack.size() > 0 else "El motor no acepta tu mazo: %s" % m.error)
+	var gone: Array = m.lack.duplicate()
 	var t: Control = load("res://src/xtable.gd").new()
 	t.m = m
 	t.know(mine)
 	t.watching = watch != ""
 	t.mats[seat] = {"name": watch if watch != "" else Game.profile.name, "mat": Game.profile.get("mat", ""), "back": Game.profile.get("back", ""), "art": _lead(mine)}
 	for q in riv:
-		if not await m.sit(Motor.plain_name(q.name), true, await m.ready_deck(q.deck), skill):
+		if not await m.sit(Motor.plain_name(q.name), true, await m.ready_deck(q.deck), skill) and not await m.sit(Motor.plain_name(q.name), true, await m.ready_deck(mine), skill):
 			t.free()
 			return fail.call("El motor no acepta el mazo de %s: %s" % [q.name, m.error])
 		t.mats[Motor.plain_name(q.name)] = {"name": q.name, "art": _lead(q.deck)}
 	UI.close(v)
 	_swap(t, "xtable")
+	if gone.size() > 0:
+		t._toast.call_deferred(Lang.x("XMage aún no tiene: %s. Van tierras en su lugar.") % ", ".join(gone))
 	t.leave.connect(func():
 		m.tell("matchQuit", [m.game, ""])
 		await get_tree().create_timer(.3).timeout
