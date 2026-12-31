@@ -163,6 +163,11 @@ func _ready() -> void:
 	Game.table_changed.connect(_seedborn)
 	Game.changed.connect(_easy_check)
 	Game.table_changed.connect(_easy_check)
+	var rp := Timer.new()
+	rp.wait_time = 20.0
+	rp.autostart = true
+	rp.timeout.connect(Report.look)
+	add_child(rp)
 	Game.my_turn.connect(func():
 		show_toast("Es tu turno")
 		if Game.profile.volume:
@@ -1296,7 +1301,9 @@ func choose_trigger(d: Dictionary, u := []) -> void:
 	for p in rest:
 		if twins.size() > 0:
 			l.append([Watch.text_of(p), Lang.x("Para las %d a la vez") % (twins.size() + 1), func(): resolve_trigger(d, p, twins.map(func(x): return {"u": x, "i": p.i}))])
-		l.append([Watch.text_of(p), "", func(): resolve_trigger(d, p)])
+		l.append([Watch.text_of(p), "", func():
+			Report.by_hand(d, Watch.text_of(p))
+			resolve_trigger(d, p)])
 	if l.size() == 1:
 		l[0][2].call()
 	elif l.size() > 1:

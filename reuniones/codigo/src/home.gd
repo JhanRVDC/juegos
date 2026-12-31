@@ -3,9 +3,8 @@ extends Control
 
 const TABS := ["Jugar", "Mazos", "Tu mesa", "Ajustes", "Ayuda"]
 const NEWS := [
-	["1.7.1", ["Esta portada nueva", "Partidas de hasta seis, con o sin bots", "Las copias y las fichas llevan su propia marca"]],
-	["1.7", ["Clic derecho o E en una carta te explica qué hace", "Los triggers iguales se resuelven a la vez", "Si no tienes con qué responder, se pasa solo", "Sobrecarga, evocar, estímulo y demás formas de lanzar", "Sagas, copias, salir de fase, el Anillo y emblemas"]]]
-
+	["1.7.2", ["Más de mil mazos guardados en tu ordenador, por si Moxfield no va; se renuevan cada semana", "Foto y nombre del comandante en el buscador, y filtro por bracket", "Informe de partidas: apunta las cartas que el juego no ha sabido hacer"]],
+	["1.7.1", ["Esta portada nueva", "Partidas de hasta seis, con o sin bots", "Las copias y las fichas llevan su propia marca"]]]
 static var tab := 0
 var main: Control
 var arts: Array = []      # ilustraciones de los comandantes, la del último mazo primero
@@ -312,7 +311,13 @@ func _settings() -> void:
 		_put(c, (i % 4) * 3, (i / 4) * 3, 3, 3)
 
 func _help() -> void:
-	_put(Cell.new("Cómo se maneja", "Ratón, teclado y clic derecho", _art(1), func(): load("res://src/table.gd").help_on(main), 34), 0, 0, 4, 6)
+	_put(Cell.new("Cómo se maneja", "Ratón, teclado y clic derecho", _art(1), func(): load("res://src/table.gd").help_on(main), 34), 0, 0, 4, 4)
+	_put(Cell.new("Informe de partidas", "Copia las cartas que el juego no ha sabido hacer del todo", "", func():
+		DisplayServer.clipboard_set(Report.text())
+		var v := UI.dialog(main, "Informe copiado", 520)
+		var l := UI.label("Ya lo tienes en el portapapeles: pégalo donde quieras. Son las últimas partidas, con nombres de cartas y nada más.", 18)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(l)), 0, 4, 4, 2)
 	for i in NEWS.size():
 		var c := Cell.new(Lang.x("Novedades de la %s") % NEWS[i][0], "", "", Callable())
 		_put(c, 4, i * 3, 8, 3)
