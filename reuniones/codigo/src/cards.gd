@@ -16,8 +16,6 @@ var asked := {}
 var img_queue: Array = []
 var img_busy := 0
 var img_fail := {}
-var api_busy := false
-var last_api := 0
 var dirty := false
 var proxy_host := ""
 var proxy_port := 0
@@ -63,7 +61,7 @@ func _tick() -> void:
 		var f := FileAccess.open("user://cartas.json", FileAccess.WRITE)
 		if f:
 			f.store_string(JSON.stringify(db))
-	if want.size() > 0 and not api_busy:
+	if want.size() > 0 and _flying == 0:
 		var ids: Array = want.keys().slice(0, 75)
 		for i in ids:
 			want.erase(i)
@@ -89,15 +87,38 @@ func _http() -> HTTPRequest:
 	add_child(h)
 	return h
 
+## Hasta cuatro peticiones a la vez, con una décima entre una y otra, que es lo que pide Scryfall.
+var _flying := 0
+var _slot := 0
 func api(path: String, body = null) -> Dictionary:
-	while api_busy:
+	while _flying >= 4:
 		await get_tree().process_frame
-	api_busy = true
+	_flying += 1
+	var turn := maxi(Time.get_ticks_msec(), _slot + 100)
+	_slot = turn
+	if turn > Time.get_ticks_msec():
+		await get_tree().create_timer((turn - Time.get_ticks_msec()) / 1000.0).timeout
+	var r := await _api(path, body)
+	_flying -= 1
+	return r
+
+## Varias a la vez. Devuelve las respuestas en el mismo orden.
+func api_all(l: Array) -> Array:
+	var out: Array = []
+	out.resize(l.size())
+	var left := [l.size()]
+	for i in l.size():
+		var one := func():
+			out[i] = await api(l[i][0], l[i][1] if l[i].size() > 1 else null)
+			left[0] -= 1
+		one.call()
+	while left[0] > 0:
+		await get_tree().process_frame
+	return out
+
+func _api(path: String, body = null) -> Dictionary:
 	var out := {}
 	for attempt in 3:
-		var wait := 0.12 - (Time.get_ticks_msec() - last_api) / 1000.0
-		if wait > 0:
-			await get_tree().create_timer(wait).timeout
 		var h := _http()
 		var err := h.request(API + path, HEAD, HTTPClient.METHOD_GET if body == null else HTTPClient.METHOD_POST, "" if body == null else JSON.stringify(body))
 		if err != OK:
@@ -106,14 +127,12 @@ func api(path: String, body = null) -> Dictionary:
 			break
 		var r: Array = await h.request_completed
 		h.queue_free()
-		last_api = Time.get_ticks_msec()
 		if r[0] == HTTPRequest.RESULT_SUCCESS and r[1] != 429 and r[1] < 500:
 			var j = JSON.parse_string(r[3].get_string_from_utf8())
 			out = j if j is Dictionary else {"object": "error"}
 			break
 		out = {"object": "error", "net": true}
 		await get_tree().create_timer(1.0 + attempt).timeout
-	api_busy = false
 	return out
 
 func add(c: Dictionary) -> Dictionary:
@@ -317,9 +336,19 @@ static func parse(text: String) -> Array:
 
 func _collect(idents: Array) -> Dictionary:
 	var found := {}
-	for i in range(0, idents.size(), 75):
-		var part := idents.slice(i, i + 75)
-		var r := await api("/cards/collection", {"identifiers": part})
+	var parts: Array = []
+	var ask: Array = []
+	for x in idents:
+		if x.has("id") and db.has(x.id) and db[x.id].get("faces", []).size() > 0 and str(db[x.id].faces[0].get("or", "")) + str(db[x.id].get("type", "")) != "":
+			found[_ident_key(x)] = db[x.id]
+		else:
+			ask.append(x)
+	for i in range(0, ask.size(), 75):
+		parts.append(ask.slice(i, i + 75))
+	var got: Array = await api_all(parts.map(func(p): return ["/cards/collection", {"identifiers": p}]))
+	for i in parts.size():
+		var part: Array = parts[i]
+		var r: Dictionary = got[i]
 		if not r.has("data"):
 			return {"error": true}
 		var nf := {}
@@ -680,27 +709,72 @@ func resolve_rows(main: Array, lang: String, progress: Callable) -> Dictionary:
 ## Cambia cada carta por su edición impresa en ese idioma, si existe.
 func to_language(rows: Array, lang: String) -> void:
 	var names: Array = []
+	# las que ya están en ese idioma no se vuelven a pedir, ni las que se sabe que no existen
+	var have := {}
+	for k in db.values():
+		if k.get("lang", "") == lang and not k.get("tok", false):
+			have[k.n] = k
+	var none: Dictionary = _untranslated(lang)
 	for r in rows:
-		if r.has("card") and not names.has(r.card.n) and r.card.get("lang", "") != lang:
+		if not r.has("card") or r.card.get("lang", "") == lang or none.has(r.card.n):
+			continue
+		if have.has(r.card.n):
+			var tk0: Array = r.card.tk
+			r["card"] = have[r.card.n]
+			if r.card.tk.is_empty():
+				r.card.tk = tk0
+		elif not names.has(r.card.n):
 			names.append(r.card.n)
+	if names.is_empty():
+		return
+	# paquetes que quepan en una búsqueda, todos a la vez: primero ediciones
+	# normales, fáciles de leer; luego, lo que haya
 	var got := {}
-	# primero ediciones normales, fáciles de leer; luego, lo que haya
+	var sure := {}
 	for extra in ["-is:universesbeyond -border:borderless -is:showcase -is:fullart ", ""]:
-		var left: Array = names.filter(func(n): return not got.has(n))
-		for i in range(0, left.size(), 14):
-			var q: Array = []
-			for n in left.slice(i, i + 14):
-				q.append("!\"%s\"" % n)
-			var r := await api("/cards/search?unique=cards&order=released&q=" + ("lang:%s %s(%s)" % [lang, extra, " or ".join(q)]).uri_encode())
-			for c in r.get("data", []):
+		var packs: Array = [[]]
+		var long := 0
+		for n in names:
+			if got.has(n):
+				continue
+			if long + n.length() + 7 > 700 or packs[-1].size() >= 20:
+				packs.append([])
+				long = 0
+			packs[-1].append(n)
+			long += n.length() + 7
+		if packs[0].is_empty():
+			break
+		var ans: Array = await api_all(packs.map(func(p): return ["/cards/search?unique=cards&order=released&q=" + ("lang:%s %s(%s)" % [lang, extra, " or ".join(p.map(func(n): return "!\"%s\"" % n))]).uri_encode()]))
+		for i in packs.size():
+			if extra == "" and not ans[i].get("net", false):
+				for n in packs[i]:
+					sure[n] = true
+			for c in ans[i].get("data", []):
 				if c.get("lang") == lang and c.get("image_status", "") in ["highres_scan", "lowres"]:
-					got[c.name] = c
+					got[c.name] = [0, c]
 	for r in rows:
 		if r.has("card") and got.has(r.card.n):
 			var tk: Array = r.card.tk
-			r["card"] = add(got[r.card.n])
+			r["card"] = add(got[r.card.n][1])
 			if r.card.tk.is_empty():
 				r.card.tk = tk
+	for n in sure:
+		if not got.has(n):
+			none[n] = true
+	var f := FileAccess.open("user://sin_%s.json" % lang, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"day": int(Time.get_unix_time_from_system() / 86400), "n": none.keys()}))
+
+## Cartas que no existen en ese idioma. Se vuelve a mirar cada mes, por si salen.
+var _none := {}
+func _untranslated(lang: String) -> Dictionary:
+	if not _none.has(lang):
+		_none[lang] = {}
+		var j = JSON.parse_string(FileAccess.get_file_as_string("user://sin_%s.json" % lang)) if FileAccess.file_exists("user://sin_%s.json" % lang) else null
+		if j is Dictionary and int(Time.get_unix_time_from_system() / 86400) - int(j.get("day", 0)) < 30:
+			for n in j.n:
+				_none[lang][n] = true
+	return _none[lang]
 
 func to_english(rows: Array) -> void:
 	var ids: Array = []

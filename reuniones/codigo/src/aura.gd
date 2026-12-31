@@ -33,6 +33,20 @@ static func parse(t: String) -> Array:
 			continue
 		for s in line.split("."):
 			s = s.strip_edges()
+			s = s.replace("you, planeswalkers you control, and other creatures you control", "other creatures you control")
+			if s.ends_with(" during your turn"):
+				s = "during your turn, " + s.trim_suffix(" during your turn")
+			var own_turn := s.begins_with("during your turn, ") or s.begins_with("as long as it's your turn, ")
+			if own_turn:
+				s = s.trim_prefix("during your turn, ").trim_prefix("as long as it's your turn, ")
+			# "esqueletos tuyos y otros zombis tuyos": dos efectos
+			s = s.replace(" and must be blocked if able", "")
+			var two := Combat.rx("^([a-z]+s) you control and other ([a-z]+s) you control (.+)$").search(s)
+			if two:
+				out.append_array(parse(two.get_string(1) + " you control " + two.get_string(3)))
+				s = "other " + two.get_string(2) + " you control " + two.get_string(3)
+			if s.begins_with("commander creatures you own"):
+				s = s.replace("you own", "you control")
 			var wd := Combat.rx("^[a-z0-9' ]+ — (as long as|~ |creatures|equipped|this )").search(s)
 			if wd:
 				s = s.substr(wd.get_start(1))
@@ -44,6 +58,8 @@ static func parse(t: String) -> Array:
 			if s.contains("until") or s.contains("as long as") and not s.begins_with("as long as it's your turn") or s.contains("if ") or s.contains("attacking") and not s.begins_with("attacking creatures you control") or s.contains("during") and not s.begins_with("during your turn, "):
 				continue
 			var e := {"p": 0, "t": 0, "kw": [], "other": false, "need": []}
+			if own_turn:
+				e["when"] = "mine"
 			if co:
 				e["if"] = co.get_string(1) + co.get_string(2)
 			# cantidades que cambian: "por cada...", "donde X es..."
@@ -98,6 +114,19 @@ static func parse(t: String) -> Array:
 				var ctr := Combat.rx("^creatures? you control with (?:a |one or more )?\\+1/\\+1 counters? on (?:it|them)$").search(noun)
 				if ctr:
 					e.need.append("ctr")
+					noun = "creatures"
+					side = "you control"
+				for zz in [["commander ", "cm"], ["modified ", "mod"], ["nonlegendary ", "!legendary"], ["non-human ", "!human"], ["equipped ", "eq"], ["enchanted ", "en"]]:
+					if noun.begins_with(zz[0]):
+						e.need.append(zz[1])
+						noun = noun.trim_prefix(zz[0])
+				var wk := Combat.rx("^creatures you control with (toxic|flying|trample|haste|menace|vigilance|defender|deathtouch|lifelink|reach|first strike)$").search(noun + (" " + side if side != "" else ""))
+				if wk:
+					e.need.append("kw:" + wk.get_string(1))
+					noun = "creatures"
+					side = "you control"
+				if (noun + (" " + side if side != "" else "")).contains("creature you control with a mana ability") or noun.contains("creatures you control with a mana ability") or noun.contains("creature with a mana ability"):
+					e.need.append("mana")
 					noun = "creatures"
 					side = "you control"
 				if noun.begins_with("attacking "):
@@ -213,7 +242,23 @@ static func _reach(x: Array, c: Dictionary, p: String) -> bool:
 	if e.get("non", false) and _type(c).contains("creature"):
 		return false
 	for n in e.get("need", []):
-		if n == "ctr":
+		if n == "mana":
+			if Purse.options(c).is_empty():
+				return false
+		elif n.begins_with("kw:"):
+			if not Combat.own(c, n.substr(3)) and not (n == "kw:toxic" and Combat.text(c).contains("toxic ")):
+				return false
+		elif n.begins_with("!"):
+			if _type(c).contains(n.substr(1)):
+				return false
+		elif n == "cm":
+			if not c.get("cm", false):
+				return false
+		elif n in ["mod", "eq", "en"]:
+			var on_it: Array = Game.state(p).zones.bf.filter(func(q): return q.get("a", "") == c.u)
+			if n == "mod" and c.get("c", {}).is_empty() and on_it.is_empty() or n == "eq" and not on_it.any(func(q): return _type(q).contains("equipment")) or n == "en" and not on_it.any(func(q): return _type(q).contains("aura")):
+				return false
+		elif n == "ctr":
 			if int(c.get("c", {}).get("+1/+1", 0)) <= 0:
 				return false
 		elif n == "atk":
@@ -278,8 +323,31 @@ static func blank(c: Dictionary) -> bool:
 	return all().any(func(x): return x[2].get("blank", false) and x[1].get("a", "") == c.u)
 
 ## Condiciones de "mientras...", mirando la mesa de quien tiene la carta.
+## Coat of Arms: +1/+1 por cada otra criatura de la mesa que comparta un tipo.
+static func coat(c: Dictionary) -> Vector2i:
+	Extra._now()
+	if not Extra._memo.has("coat"):
+		var k0 := 0
+		for p in Game.players():
+			for q in Game.state(p).get("zones", {}).get("bf", []):
+				if q.n == "Coat of Arms":
+					k0 += 1
+		Extra._memo["coat"] = k0
+	var n: int = Extra._memo.coat
+	if n == 0 or not Game.is_creature(c):
+		return Vector2i.ZERO
+	var own: Array = Array(Watch._types(c).get_slice("—", 1).strip_edges().split(" ", false))
+	var k := 0
+	for p in Game.players():
+		for q in Game.state(p).get("zones", {}).get("bf", []):
+			if q.u != c.u and Game.is_creature(q):
+				var ty := Array(Watch._types(q).get_slice("—", 1).strip_edges().split(" ", false))
+				if own.any(func(w): return ty.has(w)):
+					k += 1
+	return Vector2i(k, k) * n
+
 static func bonus(c: Dictionary, p := "") -> Vector2i:
-	var v := Vector2i.ZERO
+	var v := coat(c)
 	for e in on(c, p):
 		v += Vector2i(int(e.p), int(e.t))
 	return v

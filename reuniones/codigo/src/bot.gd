@@ -793,6 +793,8 @@ func _defend() -> void:
 		commander_damage(u, r.cmd[u])
 	if r.db.size() > 0:
 		move(r.db, "gy")
+	if r.ha.size() > 0:
+		tell(from, {"act": "hurt", "u": r.ha}, "ask")
 	if r.gain > 0:
 		tell(from, {"act": "life", "n": r.gain, "ok": true}, "ask")
 	if r.da.size() > 0:
@@ -802,6 +804,13 @@ func _defend() -> void:
 
 func do_eff(e: Dictionary) -> void:
 	var t := str(e.eff)
+	var lose := Combat.rx(" or you lose (\\d+) life$").search(t)
+	if lose:
+		# con vidas de sobra, las paga; si no, suelta lo otro
+		if int(me.life) - int(lose.get_string(1)) > 12:
+			obey({"act": "life", "n": -int(lose.get_string(1))})
+			return
+		t = t.replace(lose.get_string(0), "")
 	var fx := effects(t)
 	if fx.size() > 0:
 		_run(fx, e.get("src", {}))

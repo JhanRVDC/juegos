@@ -8,6 +8,7 @@ var zone := ""
 var table: Node
 var view: CardView
 var count := 0
+var slot := -1    # con dos comandantes, cuál de los dos enseña
 var over := Control.new()
 
 func _init(p := "", z := "", t: Node = null) -> void:
@@ -23,8 +24,18 @@ func _init(p := "", z := "", t: Node = null) -> void:
 	add_child(over)
 	mouse_entered.connect(func(): if view.visible and zone != "lib": table.preview(view.data))
 
-func top() -> Dictionary:
+## Las del montón. En la zona de mando con dos comandantes, solo la suya.
+func held() -> Array:
 	var a: Array = Game.state(pid).get("zones", {}).get(zone, [])
+	if slot < 0:
+		return a
+	var both: Array = Game.state(pid).get("cmds", [])
+	var own: String = both[slot].u if slot < both.size() else ""
+	var other: String = both[1 - slot].u if both.size() > 1 else ""
+	return a.filter(func(c): return c.u == own or slot == 0 and c.u != other)
+
+func top() -> Dictionary:
+	var a: Array = held()
 	if a.is_empty():
 		return {}
 	return a[0] if zone == "cmd" or zone == "lib" else a[-1]
@@ -32,9 +43,9 @@ func top() -> Dictionary:
 func sync() -> void:
 	var s := Game.state(pid)
 	if zone == "lib":
-		count = s.zones.lib.size() if pid == Game.pid else int(s.get("n_lib", 0))
+		count = s.zones.lib.size() if pid == Game.pid and not Replay.viewing else int(s.get("n_lib", 0))
 	else:
-		count = s.get("zones", {}).get(zone, []).size()
+		count = held().size()
 	view.visible = count > 0
 	view.hide_face = zone == "lib" and not (pid == Game.pid and count > 0 and Extra.sees())
 	if count > 0:
@@ -60,7 +71,7 @@ func _paint() -> void:
 	if zone == "cmd":
 		txt = short
 		var tx := 0
-		for c in Game.state(pid).get("zones", {}).get("cmd", []):
+		for c in held():
 			tx = maxi(tx, int(Game.state(pid).tax.get(c.u, 0)) * 2)
 		if tx > 0:
 			txt = "Mando +%d" % tx

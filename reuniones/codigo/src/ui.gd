@@ -335,6 +335,12 @@ static func dialog(parent: Control, title: String, width := 0, closable := true)
 	v.add_child(h)
 	var l := label(title, 26, TEXT, display)
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# un título largo se parte en líneas en vez de salirse de la pantalla
+	if title.length() > 34:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		if title.length() > 90:
+			l.add_theme_font_size_override("font_size", 20)
+		v.custom_minimum_size.x = maxf(width, 620)
 	h.add_child(l)
 	if closable:
 		h.add_child(button("Cerrar", shade.queue_free))

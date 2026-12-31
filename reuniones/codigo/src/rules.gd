@@ -102,6 +102,8 @@ static func stuck(g, c: Dictionary) -> bool:
 	if c.has("nu1"):
 		c.erase("nu1")
 		return true
+	if g.is_creature(c) and g.players().any(func(p): return Extra.said(p).contains("creatures don't untap during their controllers' untap steps")):
+		return true
 	var t := Combat.text(c)
 	if t.contains("untap during your untap step") and Combat.rx("(?:this [a-z]+|~|" + Combat.rx("[^a-z0-9 ,']").sub(str(c.get("n", "~~")).to_lower().get_slice(",", 0), ".", true) + ") doesn't untap during your untap step").search(t):
 		return true
@@ -148,6 +150,11 @@ static func ways(c: Dictionary, from: String) -> Array:
 	var o: Array = []
 	if from in ["hand", "cmd"]:
 		o.append({"k": "", "label": "Normal", "cost": null, "extra": "", "do": ""})
+		var sd := Extra.said()
+		if from == "hand" and sd.contains("you may cast spells from your hand without paying their mana costs") or Combat.rx("you may pay \\{0\\} rather than pay the mana cost for ([a-z]+) creature spells you cast").search(sd) and Watch._types(c).to_lower().contains(Combat.rx("mana cost for ([a-z]+) creature spells you cast").search(sd).get_string(1)):
+			o.append({"k": "free", "label": "Sin pagar", "cost": "", "extra": "", "do": ""})
+		elif c.get("free", false):
+			o.append({"k": "free", "label": "Sin pagar", "cost": "", "extra": "", "do": ""})
 	if int(c.get("f", 0)) > 0:
 		return o
 	for k in ALT:

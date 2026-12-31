@@ -23,7 +23,7 @@ static func rules() -> Array:
 	if _rules.size() > 0:
 		return _rules
 	var w := words()
-	_rules = [
+	_rules = Deeds.RULES + [
 		["fetch", "(?:you may )?search your library(?: and/or graveyard| and graveyard)? for (up to (?:one|two|three|four|five|x) |an? |any number of |two |three |x |that many )?([^.]*?)\\bcards?((?: with | that | named )(?:(?! and (?:put|reveal|exile)|, )[^.])+)?(?:,|\\.| and)? ?(?:reveal (?:it|them|that card|those cards)(?:,? and|,)? ?)?(?:then )?(put (?:it|them|that card|those cards) (?:into your hand|onto the battlefield(?: tapped)?(?: under your control)?|into your graveyard)|put one onto the battlefield tapped and the other into your hand|exile it)?(?:(?:,|\\.)? ?(?:and )?(?:then )?shuffle(?: your library)?)?(?:,? and put (?:that card|it|them|those cards) on top(?: of (?:your library|it))?(?: in any order)?)?"],
 		["regrow", "(?:you may )?return (an?|up to (?:one|two|three)|one|two|three|all|any number of) ((?!target)[^.]*?)cards?(?: with [^.]*?)? from your graveyard to (your hand|the battlefield(?: tapped)?)"],
 		["regrow", "(?:you may )?put (up to one|up to two|an?|one|two|any number of|all) ([^.]*?)cards? (?:milled|discarded|revealed|exiled) this way (into your hand|onto the battlefield(?: tapped)?)"],
@@ -119,6 +119,9 @@ static func fits(c: Dictionary, noun: String, extra: String) -> bool:
 	var m := Combat.rx("mana value (\\d+) or (less|greater)").search(noun + extra)
 	if m and (mv > int(m.get_string(1)) if m.get_string(2) == "less" else mv < int(m.get_string(1))):
 		return false
+	if (noun + extra).contains("with mana value less than that spell"):
+		if mv >= Game.last_mv:
+			return false
 	m = Combat.rx("mana value (\\d+)(?! or)").search(noun + extra)
 	if m and mv != float(m.get_string(1)):
 		return false

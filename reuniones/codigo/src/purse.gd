@@ -237,6 +237,7 @@ static func tapped(c: Dictionary) -> void:
 				got = got + made(m.get_string(1))
 	got = got + _extra(c, got)
 	c["mp"] = [got, Game._turn_key(), int(s.get("life", 0))]
+	Watch._fire("tapmana", Game.pid, {"c": c})
 	_hurt(int(s.get("life", 0)))
 	if s.cost != "":
 		owe(s.cost, 0, c, true)
@@ -333,6 +334,8 @@ static func _match(i: int, pips: Array, l: Array, who: Dictionary, tried: Dictio
 	return false
 
 static func _fits(mana: String, pip: String) -> bool:
+	if pip != "C" and Extra.any_mana():
+		return true
 	for c in mana:
 		if pip.contains(c):
 			return true
@@ -448,7 +451,7 @@ static func price(c: Dictionary, from: String) -> Dictionary:
 		cost = str(alt)
 	var d := parse(cost + plus)
 	var tax := maxi(int(Game.me.tax.get(c.u, 0)), int(Game.me.get("cc", {}).get(c.u, 0))) * 2 if from == "cmd" else 0
-	d.gen = maxi(0, d.gen + tax - _off(c) - maxi(0, _own_off(c)))
+	d.gen = maxi(0, d.gen + _more_for(c, from) + tax - _off(c) - maxi(0, _own_off(c)))
 	return d
 
 static func _tap_for(d: Dictionary, what: Dictionary) -> void:
@@ -466,6 +469,26 @@ static func _tap_for(d: Dictionary, what: Dictionary) -> void:
 
 static func _mine() -> String:
 	return "\n".join(Game.me.zones.bf.map(func(c): return Combat.text(c)))
+
+## Lo que encarecen los permanentes de la mesa a esta carta (Thalia, Defense Grid, Aura of Silence...).
+static func _more_for(c: Dictionary, from: String) -> int:
+	var ty := Watch._types(c).to_lower()
+	var n := 0
+	for p in Game.players():
+		for q in Game.state(p).get("zones", {}).get("bf", []):
+			var tx := Combat.text(q)
+			if not tx.contains("more to cast"):
+				continue
+			for m in Combat.rx("(?m)(?:^|\\. )(?:[a-z ]+ — )?(?:each )?([^.\\n]*?)spells?( your opponents cast| you cast| your opponents control)?( from graveyards or from exile| from anywhere other than their hands| during your turn)? costs? \\{(\\d+)\\} more to cast( except during its controller's turn)?(?=[.\\n]|$)").search_all(tx):
+				if m.get_string(2).contains("opponents") and p == Game.pid or m.get_string(2) == " you cast" and p != Game.pid or m.get_string(1).contains("that target") or m.get_string(1).contains("first "):
+					continue
+				if m.get_string(3).contains("graveyards") and not from in ["gy", "ex"] or m.get_string(3).contains("anywhere") and from == "hand" or m.get_string(3).contains("during your") and Game.table.active != p:
+					continue
+				if m.get_string(5) != "" and Game.table.active == Game.pid:
+					continue
+				if m.get_string(1).strip_edges() == "" or _covers(m.get_string(1), c, ty, q):
+					n += int(m.get_string(4))
+	return n
 
 ## Lo que rebajan mis permanentes a esta carta.
 static func _off(c: Dictionary) -> int:
@@ -676,6 +699,18 @@ static func moved() -> void:
 	seen = now
 	if turn:
 		_report(owed().duplicate())
-	if total(pool()) > 0 and Combat.rx("don't lose (this|unspent)|doesn't empty|don't empty|unspent [a-z]* ?mana").search(_mine()) == null:
+	if total(pool()) > 0 and Combat.rx("don't lose (this|unspent)|doesn't empty|don't empty|unspent [a-z]* ?mana").search(_mine().replace("losing unspent mana", "").replace("would lose unspent mana", "")) == null:
+		var all := ""
+		for p in Game.players():
+			if Extra.said(p).contains("a player losing unspent mana causes that player to lose that much life"):
+				all = p
+		var had := total(pool())
+		if Extra.said().contains("if you would lose unspent mana, that mana becomes black instead"):
+			_put(keys().map(func(_k): return "B"))
+			Game._commit()
+			return
 		_put([])
 		Game._commit()
+		if all != "" and had > 0 and Game.me.mode != "manual":
+			Game.set_life(int(Game.me.life) - had)
+			Game.say("pierde %d vidas por el maná sin gastar." % had)

@@ -27,6 +27,8 @@ static func own(c: Dictionary, kw: String) -> bool:
 
 ## Suya o de prestado, por otra carta o puesta a mano.
 static func has(c: Dictionary, kw: String) -> bool:
+	if c.get("lk", []).has(kw):
+		return false
 	return own(c, kw) and not Aura.blank(c) or c.has("u") and Aura.gained(c).has(kw)
 
 static func num(v, n := 0) -> int:
@@ -117,11 +119,21 @@ static func can_block(b: Dictionary, a: Dictionary) -> bool:
 		var gv := rx("creatures you control with power (\\d+) or less can't be blocked by creatures with power (\\d+) or greater").search(Extra.said(af[0]))
 		if gv and Watch.power(a) <= int(gv.get_string(1)) and Watch.power(b) >= int(gv.get_string(2)):
 			return false
+	if has(a, "intimidate") and not Watch._types(b).contains("Artifact") and not Watch._colors(a).any(func(x): return Watch._colors(b).has(x)):
+		return false
 	for l in ["island", "swamp", "forest", "mountain", "plains"]:
 		if has(a, l + "walk"):
 			var fb := Game.find_any(str(b.get("u", "")))
 			if not fb.is_empty() and Game.state(fb[0]).get("zones", {}).get("bf", []).any(func(q): return Watch._types(q).to_lower().contains(l)):
 				return false
+	if not af.is_empty():
+		var sa := Extra.said(af[0])
+		if sa.contains("your opponents can't block with creatures with even mana values") and int(Cards.db.get(str(b.get("s", "")), {}).get("cmc", 0)) % 2 == 0:
+			return false
+		if sa.contains("creatures with power less than ") and sa.contains("can't block creatures you control"):
+			for q in Game.state(af[0]).zones.bf:
+				if Combat.text(q).contains("creatures with power less than ") and Watch.power(b) < pt(q).x:
+					return false
 	if t.contains("can't block and can't be blocked"):
 		return false
 	if t.contains("can't be blocked.") or has(a, "shadow") or has(a, "horsemanship") or has(a, "menace"):
@@ -132,20 +144,33 @@ static func can_block(b: Dictionary, a: Dictionary) -> bool:
 
 ## pairs: [[atacante, bloqueador o {}]]. Devuelve daño, muertos de cada lado, etc.
 static func resolve(pairs: Array, ab: Array, bb: Array) -> Dictionary:
-	var r := {"dmg": 0, "cmd": {}, "da": [], "db": [], "gain": 0, "poison": 0}
+	var r := {"dmg": 0, "cmd": {}, "da": [], "db": [], "gain": 0, "poison": 0, "ha": [], "hb": []}
 	if Game.me.get("fog", "") == Game._turn_key():
 		return r
+	var fo := Game.find_any(str(pairs[0][0].get("u", ""))) if pairs.size() > 0 else []
+	var foe: String = fo[0] if fo.size() > 0 else ""
+	var iroas: bool = foe != "" and Extra.said(foe).contains("prevent all damage that would be dealt to attacking creatures you control")
+	var safe_me: bool = Game.me.get("fogme", "") == Game._turn_key()
 	for q in pairs:
 		var a: Dictionary = q[0]
 		var b: Dictionary = q[1]
+		if safe_me and b.is_empty():
+			continue
 		var ap := pt(a, ab)
-		var pw := maxi(0, ap.x)
+		var pw := maxi(0, ap.x) if not a.get("nd", "") in ["both", "by"] else 0
 		var ds := has(a, "double strike")
 		var hit := 0
 		if b.is_empty():
 			hit = pw * (2 if ds else 1)
 		else:
 			var bp := pt(b, bb)
+			var fb := Game.find_any(str(b.get("u", "")))
+			var vs: String = fb[0] if fb.size() > 0 else "-"
+			# el daño a criaturas también se dobla (Twinflame Tyrant y parecidas)
+			var raw := pw
+			if foe != "":
+				pw = Extra.boost(foe, vs, pw, a)
+				bp.x = Extra.boost(vs, foe, bp.x, b)
 			var kills: bool = pw >= bp.y or pw > 0 and has(a, "deathtouch")
 			if ds and pw * 2 >= bp.y:
 				kills = true
@@ -156,14 +181,24 @@ static func resolve(pairs: Array, ab: Array, bb: Array) -> Dictionary:
 				hurt = false
 			if bf and not af and bp.x >= ap.y:
 				kills = false
+			if iroas or a.get("nd", "") in ["both", "to"] or b.get("nd", "") in ["both", "by"]:
+				hurt = false
+			if b.get("nd", "") in ["both", "to"]:
+				kills = false
+			if bp.x > 0 and not a.get("nd", "") in ["both", "to"]:
+				r.ha.append(a.u)
+			if pw > 0 and not b.get("nd", "") in ["both", "to"]:
+				r.hb.append(b.u)
 			if kills and not has(b, "indestructible"):
 				r.db.append(b.u)
 			if hurt and not has(a, "indestructible"):
 				r.da.append(a.u)
 			if has(a, "trample"):
-				hit = maxi(0, pw - (1 if has(a, "deathtouch") else maxi(0, bp.y)))
+				hit = maxi(0, raw - (1 if has(a, "deathtouch") else maxi(0, bp.y)))
 			if has(a, "lifelink"):
 				r.gain += pw - hit
+		if foe != "" and hit > 0:
+			hit = Extra.boost(foe, "", hit, a)
 		if has(a, "infect"):
 			r.poison += hit
 		else:
@@ -172,10 +207,6 @@ static func resolve(pairs: Array, ab: Array, bb: Array) -> Dictionary:
 			r.gain += hit
 		if a.get("cm", false) and hit > 0:
 			r.cmd[a.u] = hit
-	if pairs.size() > 0 and r.dmg > 0:
-		var fa := Game.find_any(str(pairs[0][0].get("u", "")))
-		if not fa.is_empty():
-			r.dmg = Extra.boost(fa[0], "", r.dmg)
 	return r
 
 ## Cómo bloquearía la IA. {atacante: bloqueador}

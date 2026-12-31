@@ -23,7 +23,7 @@ static func _is(c: Dictionary, noun: String) -> bool:
 static func read(c: Dictionary) -> Dictionary:
 	if c.get("fd", false):
 		return {}
-	if _type(c).contains("land") and Extra.said().contains("lands you control enter untapped"):
+	if _type(c).contains("land") and Extra.said().contains("lands you control enter untapped") or _type(c).contains("gate") and Extra.said().contains("gates you control enter untapped"):
 		return {}
 	for l in Resolver._lines(c):
 		var m := Combat.rx("you may pay (\\d+) life\\. if you don't, (?:it|~) enters(?: the battlefield)? tapped").search(l)

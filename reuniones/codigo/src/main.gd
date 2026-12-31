@@ -19,6 +19,8 @@ func _ready() -> void:
 	Game.deck_offered.connect(_offered)
 	Boot.changed.connect(_update_bar)
 	Lang.start(Game.profile.get("lang", ""))
+	rec = Replay.new()
+	add_child(rec)
 	Boot.look_web()
 	var again := Timer.new()
 	again.wait_time = 300
@@ -32,7 +34,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "olb"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -81,6 +83,61 @@ func _look_updates() -> void:
 		l.text = "Tienes la última versión: %s" % Boot.VERSION
 	else:
 		l.text = "No he podido mirar. Comprueba la conexión y vuelve a probar."
+
+var rec: Replay
+
+## Las partidas grabadas: verlas, sacarlas a un archivo o abrir la de otro.
+func replays() -> void:
+	rec.save()
+	var v := UI.dialog(self, "Repeticiones", 760)
+	var t := UI.label("Se guardan solas las últimas %d partidas. Si algo falla, saca el archivo y pásalo: se ve lo que pasó. Lleva tu mano, pero no la de los demás." % Replay.KEEP, 17, UI.SOFT)
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(t)
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(740, 400)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	var col := _col(6)
+	col.size_flags_horizontal = SIZE_EXPAND_FILL
+	sc.add_child(col)
+	var l := Replay.list()
+	if l.is_empty():
+		col.add_child(UI.label("Aún no hay ninguna: juega una partida y aparecerá aquí.", 18))
+	for f in l:
+		var h := _row(8)
+		var n := UI.label(f.trim_suffix(".rep"), 19)
+		n.size_flags_horizontal = SIZE_EXPAND_FILL
+		h.add_child(n)
+		h.add_child(UI.button("Ver", func():
+			UI.close(v)
+			watch(Replay.folder() + f), true))
+		h.add_child(UI.button("Sacar archivo", func(): _export(f)))
+		h.add_child(UI.button("Borrar", func():
+			DirAccess.remove_absolute(Replay.folder() + f)
+			h.queue_free()))
+		col.add_child(h)
+	v.add_child(UI.button("Abrir la de otra persona...", func():
+		DisplayServer.file_dialog_show("Abrir repetición", OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS), "", false, DisplayServer.FILE_DIALOG_MODE_OPEN_FILE, ["*.rep"], func(ok, files, _i):
+			if ok and files.size() > 0:
+				UI.close(v)
+				watch(files[0]))))
+
+func _export(f: String) -> void:
+	var to := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS).path_join("Reuniones Magicas " + f)
+	if DirAccess.copy_absolute(Replay.folder() + f, to) == OK:
+		OS.shell_show_in_file_manager(to)
+	else:
+		OS.shell_open(Replay.folder())
+
+func watch(path: String) -> void:
+	var r: Control = load("res://src/replay_view.gd").new()
+	if not r.open(path):
+		r.free()
+		var v := UI.dialog(self, "Repeticiones", 420)
+		v.add_child(UI.label("Ese archivo no se puede leer.", 18))
+		return
+	r.leave.connect(home)
+	_swap(r, "replay")
 
 var bar: PanelContainer
 var bar_hidden := false
@@ -795,6 +852,7 @@ func _profile_pick(user: String, decks: Array, done: Callable) -> void:
 			if not is_instance_valid(msg):
 				return
 			msg.text = "%d de %d: %s" % [i + 1, pick.size(), pick[i].name]
+			var began := Time.get_ticks_msec()
 			var meta := await Cards.read_link("moxfield", pick[i].id)
 			var res: Dictionary = meta if meta.has("error") else await Cards.resolve_rows(meta.rows, Game.profile.cards, func(_x): pass)
 			if res.has("error"):
@@ -808,7 +866,10 @@ func _profile_pick(user: String, decks: Array, done: Callable) -> void:
 				var d := _finish(res, meta)
 				_store(d)
 				n += 1
-			await get_tree().create_timer(1.0).timeout
+			# a Moxfield se le pide un mazo por segundo como mucho
+			var rest := 1.0 - (Time.get_ticks_msec() - began) / 1000.0
+			if rest > 0:
+				await get_tree().create_timer(rest).timeout
 		if is_instance_valid(v):
 			UI.close(v)
 			done.call({})

@@ -297,7 +297,8 @@ func _settings() -> void:
 		_put(c, (i % 4) * 3, (i / 4) * 3, 3, 3)
 
 func _help() -> void:
-	_put(Cell.new("Cómo se maneja", "Ratón, teclado y clic derecho", _art(1), func(): load("res://src/table.gd").help_on(main), 34), 0, 0, 4, 4)
+	_put(Cell.new("Cómo se maneja", "Ratón, teclado y clic derecho", _art(1), func(): load("res://src/table.gd").help_on(main)), 0, 0, 4, 2)
+	_put(Cell.new("Repeticiones", "Vuelve a ver tus partidas o saca el archivo si algo falla", "", main.replays), 0, 2, 4, 2)
 	_put(Cell.new("Informe de partidas", "Copia las cartas que el juego no ha sabido hacer del todo", "", func():
 		DisplayServer.clipboard_set(Report.text())
 		var v := UI.dialog(main, "Informe copiado", 520)

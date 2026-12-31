@@ -17,8 +17,10 @@ static func _raw(c: Dictionary) -> String:
 
 ## [{p, q, k: "moon"|"add"|"give"|"only", noun, v}]
 static func all() -> Array:
-	if _at == Engine.get_process_frames() and Aura._frame != -1:
+	Extra._now()
+	if Extra._memo.has("lands"):
 		return _list
+	Extra._memo["lands"] = true
 	_at = Engine.get_process_frames()
 	var o: Array = []
 	var moon := false

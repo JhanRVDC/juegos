@@ -43,6 +43,7 @@ func _init(p := "", t: Node = null) -> void:
 	if pid == Game.pid:
 		minus = _life_btn("-", -1)
 		plus = _life_btn("+", 1)
+	tooltip_text = " "
 	resized.connect(sync)
 	Cards.web_ready.connect(func(k): if k.begins_with("mat"): sync())
 	Cards.image_ready.connect(func(k): if k.ends_with("_art") and Game.state(pid).get("art", "") != "" and k.begins_with(Game.state(pid).art): sync())
@@ -77,15 +78,31 @@ func sync() -> void:
 	modulate = Color(0.6, 0.6, 0.6) if s.dead else Color.WHITE
 	info_w = clampf(size.x * 0.16, 98.0 if size.x < 340 else 122.0, 190.0)
 	cm.set_shader_parameter("left", info_w)
-	var ph := minf((size.y - 126) / 2.0 - 6, (info_w - 22) / 2.0 * CardView.RATIO)
+	var hurt := hits(s).size() > 0
+	var pair: bool = s.get("cmds", []).size() > 1
+	var ph := minf((size.y - (166 if hurt else 126)) / 2.0 - 6, (info_w - 22) / 2.0 * CardView.RATIO)
 	var pw := ph / CardView.RATIO
 	var x0 := 6 + (info_w - 6 - pw * 2 - 5) / 2.0
 	var y0 := size.y - ph * 2 - 16
 	var i := 0
-	for z in ["cmd", "lib", "gy", "ex"]:
+	if pair and not piles.has("cmd2"):
+		piles["cmd2"] = Pile.new(pid, "cmd", table)
+		piles.cmd2.slot = 1
+		add_child(piles.cmd2)
+	if piles.has("cmd2"):
+		piles.cmd2.visible = pair
+	piles.cmd.slot = 0 if pair else -1
+	# con dos comandantes, los dos arriba y los otros tres montones debajo
+	var small := (pw * 2 + 5 - 8) / 3.0
+	for z in ["cmd", "cmd2", "lib", "gy", "ex"] if pair else ["cmd", "lib", "gy", "ex"]:
 		var p: Pile = piles[z]
-		p.position = Vector2(x0 + (i % 2) * (pw + 5), y0 + (i / 2) * (ph + 5))
-		p.size = Vector2(pw, ph)
+		if pair and i >= 2:
+			var sh := small * CardView.RATIO
+			p.position = Vector2(x0 + (i - 2) * (small + 4), y0 + ph + 5 + (ph - sh) / 2.0)
+			p.size = Vector2(small, sh)
+		else:
+			p.position = Vector2(x0 + (i % 2) * (pw + 5), y0 + (i / 2) * (ph + 5))
+			p.size = Vector2(pw, ph)
 		p.sync()
 		i += 1
 	if minus:
@@ -402,7 +419,7 @@ func _nested(c: Dictionary, att: Dictionary, pos: Vector2, sz: Vector2, seq: Arr
 			i += 1
 
 func _plain(c: Dictionary, att: Dictionary) -> bool:
-	if c.has("pp") or c.has("pk") or c.has("tk") or c.has("fx"):
+	if c.has("gq") or c.has("ga") or c.has("atp") or c.has("pp") or c.has("pk") or c.has("tk") or c.has("fx"):
 		return false
 	return c.get("c", {}).is_empty() and not att.has(c.u) and not c.has("atk") and not c.has("tp") and Watch.missed(c.u).is_empty() and c.get("note", "") == "" and int(c.get("r", 0)) != 1 or (c.get("k", false) and c.get("c", {}).is_empty() and not att.has(c.u))
 
@@ -433,16 +450,18 @@ func _paint() -> void:
 	var bits: Array = []
 	if not mine():
 		bits.append("Mano %d" % int(s.get("n_hand", 0)))
-	for k in [["poison", "Ven."], ["energy", "En."], ["exp", "Exp."]]:
+	for k in [["poison", "Ven."], ["energy", "En."], ["exp", "Exp."], ["rad", "Rad."]]:
 		if int(s.get(k[0], 0)) > 0:
 			bits.append("%s %d" % [k[1], int(s[k[0]])])
 	if s.get("monarch", false):
 		bits.append("Monarca")
-	var worst := 0
-	for u in s.get("cd", {}):
-		worst = maxi(worst, int(s.cd[u]))
-	if worst > 0:
-		bits.append("Cmd %d" % worst)
+	if s.get("cb", false):
+		bits.append("Bendición")
+	if s.get("ini", false):
+		bits.append("Iniciativa")
+	if int(s.get("speed", 0)) > 0:
+		bits.append("Vel. %d" % int(s.speed))
+	_paint_hits(s)
 	frame.draw_string(UI.body, Vector2(10, 120), "  ".join(bits.map(func(t): return Lang.x(t))), HORIZONTAL_ALIGNMENT_CENTER, info_w - 12, 15, UI.TEXT)
 	if not mine():
 		# el maná que tiene flotando y lo que le falta por pagar
@@ -462,8 +481,49 @@ func _paint() -> void:
 			frame.draw_string(UI.bold, Vector2(px - 8, 32), Lang.x("Falta pagar %d" % miss), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, CardView.ALERT)
 	if mine() and Watch.missed(Watch.MONARCH).size() > 0:
 		CardView.sign_at(frame, o + Vector2(27, -25), 11)
-	if mine() and s.zones.bf.is_empty():
+	if mine() and s.zones.bf.is_empty() and not Replay.viewing:
 		frame.draw_string(UI.body, Vector2(info_w, size.y / 2), Lang.x("Arrastra aquí una carta de la mano para jugarla" if low else "Tu mesa"), HORIZONTAL_ALIGNMENT_CENTER, size.x - info_w, 20, UI.SOFT)
+
+## Daño de comandante que lleva encima: [[carta, daño]], de más a menos.
+static func hits(s: Dictionary) -> Array:
+	var o: Array = []
+	for p in Game.players():
+		for c in Game.state(p).get("cmds", []):
+			var n := int(s.get("cd", {}).get(c.u, 0))
+			if n > 0:
+				o.append([c, n])
+	o.sort_custom(func(a, b): return a[1] > b[1])
+	return o
+
+const HIT_Y := 128.0
+## La cara de cada comandante con el daño que ha hecho. Con 21 se pierde.
+func _paint_hits(s: Dictionary) -> void:
+	var l := hits(s)
+	if l.is_empty():
+		return
+	var wide := info_w - 14
+	var side := minf(26.0, (wide - 4.0 * l.size()) / l.size() * 0.52)
+	var cell := minf(wide / l.size(), side * 2.5)
+	var x := 10 + (wide - cell * l.size()) / 2.0
+	for q in l:
+		var r := Rect2(x, HIT_Y, side, side)
+		var tone := UI.DANGER if q[1] >= 15 else UI.LIGHT
+		frame.draw_rect(r.grow(1.5), tone)
+		var im: Texture2D = Cards.big_art(q[0].s)
+		if im:
+			var h := float(im.get_height())
+			frame.draw_texture_rect_region(im, r, Rect2((im.get_width() - h) / 2.0, 0, h, h))
+		else:
+			frame.draw_rect(r, UI.DEEP)
+		frame.draw_string(UI.display, Vector2(x + side + 4, HIT_Y + side * 0.8), str(q[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(side * 0.82), UI.DANGER if q[1] >= 15 else UI.TEXT)
+		x += cell
+
+func _get_tooltip(at: Vector2) -> String:
+	if at.x < info_w and at.y > HIT_Y - 4 and at.y < HIT_Y + 30:
+		var l := hits(Game.state(pid))
+		if l.size() > 0:
+			return Lang.x("Daño de comandante (con 21 de uno se pierde)") + "\n" + "\n".join(l.map(func(q): return "%s: %d" % [Cards.display_name(q[0].s, q[0].n), q[1]]))
+	return ""
 
 func _paint_top() -> void:
 	if _ghost:
@@ -482,7 +542,9 @@ func _gui_input(e: InputEvent) -> void:
 				band_from = Vector2.INF
 				table.focus_on(pid)
 			elif e.pressed and mine():
-				if e.position.x < info_w and e.position.y >= 80 and e.position.y < 101 and Watch.missed(Watch.MONARCH).size() > 0:
+				if e.position.x < info_w and e.position.y > HIT_Y - 4 and e.position.y < HIT_Y + 30 and hits(Game.me).size() > 0:
+					table.commander_dialog()
+				elif e.position.x < info_w and e.position.y >= 80 and e.position.y < 101 and Watch.missed(Watch.MONARCH).size() > 0:
 					Watch.dismiss(Watch.MONARCH)
 				elif e.position.x < info_w and e.position.y > 38 and e.position.y < 82:
 					UI.ask_text(table, "Tus vidas", str(int(Game.me.life)), "Cambiar", func(t): if t.is_valid_int(): Game.set_life(int(t)))

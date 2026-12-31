@@ -2,7 +2,33 @@ class_name Extra
 extends RefCounted
 ## Reglas que cambian otras reglas: mirar y jugar desde arriba, doblar daño, prestar habilidades, mazmorras...
 
+static var _sf := -1
+static var _sd := {}
+static var _memo := {}
+static var _kinds := {}
+## Olvida lo calculado: algo ha cambiado en la mesa.
+static func fresh() -> void:
+	_sf = -1
+	_gf = -1
+	_tf = -1
+
+static func _now() -> void:
+	var f := Engine.get_process_frames()
+	if f != _sf:
+		_sf = f
+		_sd.clear()
+		_memo.clear()
+		_kinds.clear()
+
 static func said(p := "") -> String:
+	if p == "":
+		p = Game.pid
+	_now()
+	if not _sd.has(p):
+		_sd[p] = _say(p)
+	return _sd[p]
+
+static func _say(p: String) -> String:
 	var s: Dictionary = Game.me if p == "" or p == Game.pid else Game.state(p)
 	return "\n".join(s.get("zones", {}).get("bf", []).map(func(c): return "" if Aura.blank(c) else Combat.rx("\\([^)]*\\)").sub(Combat.text(c), "", true)))
 
@@ -16,7 +42,7 @@ static func sees() -> bool:
 static func lets(c: Dictionary, zone: String) -> Variant:
 	var ty: String = str(Cards.db.get(str(c.get("s", "")), {}).get("type", "")).to_lower().split(" // ")[0]
 	var own := Combat.rx("\\([^)]*\\)").sub(Combat.text(c), "", true)
-	var me_too := Combat.rx("you may cast (?:~|this card|this spell|" + Combat.rx("[^a-z0-9 ]").sub(str(c.get("n", "~")).to_lower(), ".", true) + ") from your graveyard(?: as long as ([^.]+))?").search(own)
+	var me_too := Combat.rx("you may cast (?:~|this card|this spell|" + Combat.rx("[^a-z0-9 ]").sub(str(c.get("n", "~")).to_lower(), ".", true) + ") from your graveyard(?: (?:as long as|if) ([^.]+))?").search(own)
 	if zone == "gy" and me_too and (me_too.get_string(1) == "" or Watch.known(me_too.get_string(1)) == true):
 		return ""
 	var where := "top of your library" if zone == "lib" else "your graveyard"
@@ -116,6 +142,9 @@ static func draws(g, n: int) -> Array:
 static func gains(n: int) -> int:
 	if n <= 0:
 		return n
+	for p in Game.players():
+		if said(p).contains("players can't gain life") or p != Game.pid and said(p).contains("your opponents can't gain life"):
+			return 0
 	for m in Combat.rx("you would gain life, you gain (twice that much|that much (?:life )?plus (\\d+))").search_all(said()):
 		n = n * 2 if m.get_string(1).begins_with("twice") else n + int(m.get_string(2))
 	return n
@@ -133,6 +162,9 @@ static func to_exile(g) -> bool:
 			if p != g.pid and Combat.rx("if a card would be put into an opponent's graveyard from anywhere, (?:instead exile it|exile it instead)").search(t):
 				return true
 	return false
+
+static func void_by(g) -> bool:
+	return g.players().any(func(p): return p != g.pid and said(p).contains("instead exile it with a void counter on it"))
 
 # ---------------------------------------------------------------- morir
 
@@ -174,6 +206,7 @@ static func _givers(p: String) -> Array:
 			return t.contains(" ha") and (t.contains("\"") or t.contains("“")) and Combat.rx("(?i)(equipped|enchanted|you control|you own)[^\\n]* ha(s|ve) [^\\n]*[\"“]").search(t) != null)
 	return _gl[p]
 
+const LENT := "prowess|myriad|undying|persist|exalted|afterlife|melee|annihilator|mentor|battle cry|evolve|dethrone|training"
 static func quotes(c: Dictionary, p: String) -> Array:
 	var o: Array = []
 	if not c.has("u"):
@@ -191,6 +224,16 @@ static func quotes(c: Dictionary, p: String) -> Array:
 				yes = not (w.contains("other") and q.u == c.u) and More.fits(c, More.one(w.replace("each ", "").replace("other ", "").replace(" you control", "").replace(" you own", "").strip_edges()), "")
 			if yes:
 				o.append(m.get_string(2))
+	for q in Game.state(p).get("zones", {}).get("bf", []) if p != Game.pid else Game.me.zones.bf:
+		var t := Combat.text(q)
+		if not Combat.rx("ha(?:s|ve) [^\"\\n]*\\b(?:" + LENT + ")\\b").search(t):
+			continue
+		for m in Combat.rx("(?m)(equipped|enchanted) creature [^\"\\n]*?ha(?:s|ve) ([^\"\\n]*)|^(other )?((?:[a-z-]+ )?creatures|[a-z]+s) you control (?:get [^ ]+ and )?have ([^\"\\n]*)").search_all(t):
+			var host := m.get_string(1) != ""
+			if host and q.get("a", "") != c.u or not host and (m.get_string(3) != "" and q.u == c.u or not Watch._types(c).contains("Creature") or not More.fits(c, More.one(m.get_string(4)), "")):
+				continue
+			for w in Combat.rx("\\b(?:" + LENT + ")\\b(?: \\d+)?").search_all(m.get_string(2) + m.get_string(5)):
+				o.append(w.get_string(0).capitalize())
 	return o
 
 # ---------------------------------------------------------------- mazmorras
@@ -205,14 +248,15 @@ const DUNGEONS := {
 # ---------------------------------------------------------------- velocidad y bendición
 
 static func blessed() -> bool:
-	if not Game.me.get("cb", false) and said().contains("ascend") and Game.me.zones.bf.size() >= 10:
+	if not Game.me.get("cb", false) and Game.me.get("mode", "") != "manual" and Game.me.zones.bf.size() >= 10 and Combat.rx("(?m)^ascend\\b").search(said()):
 		Game.set_me({"cb": true})
 		Game.say("tiene la bendición de la ciudad.")
+		Game.notice.emit("Tienes la bendición de la ciudad")
 	return Game.me.get("cb", false)
 
 # ---------------------------------------------------------------- "mientras..."
 
-const COND := "you have \\d+ or (?:more|less) life|you control (?:an?|(?:two|three|four|five|six|seven|eight|ten) or more) (?:other )?[a-z ]+?|(?:~|this [a-z]+) has (?:an?|(?:two|three|four|five|six|seven|eight|nine|ten) or more) [a-z+/0-9-]+ counters? on it|there are (?:two|three|four|five|six|seven|eight) or more [a-z ]*?cards? (?:types among cards )?in your graveyard|(?:two|three|four|five|six|seven|eight) or more cards are in your graveyard|(?:equipped|enchanted) creature is (?:legendary|an? [a-z]+|white|blue|black|red|green)|an opponent has (?:\\d+ or less life|three or more poison counters)|you have the city's blessing|you have (?:no|(?:one|two|three|four|five|six|seven) or (?:more|fewer)) cards in hand|your devotion to [a-z ]+? is (?:less|greater) than [a-z ]+|(?:~|this card) is in your graveyard(?: and you control an? [a-z]+)?|you're the monarch|it's not your turn|your life total is (?:greater|less) than (?:or equal to )?your starting life total|~ is (?:tapped|untapped|attacking|equipped|enchanted)|you've [a-z ]+ this turn"
+const COND := "you have \\d+ or (?:more|less) life|you control (?:an?|(?:two|three|four|five|six|seven|eight|ten) or more) (?:other )?[a-z ]+?|(?:~|this [a-z]+) has (?:an?|(?:two|three|four|five|six|seven|eight|nine|ten) or more) [a-z+/0-9-]+ counters? on it|there are (?:two|three|four|five|six|seven|eight) or more [a-z ]*?cards? (?:types among cards )?in your graveyard|(?:two|three|four|five|six|seven|eight) or more cards are in your graveyard|(?:equipped|enchanted) creature is (?:attacking|blocking|legendary|an? [a-z]+|white|blue|black|red|green)|an opponent has (?:\\d+ or less life|three or more poison counters)|you have the city's blessing|you have (?:no|(?:one|two|three|four|five|six|seven) or (?:more|fewer)) cards in hand|your devotion to [a-z ]+? is (?:less|greater) than [a-z ]+|(?:~|this card) is in your graveyard(?: and you control an? [a-z]+)?|you're the monarch|it's not your turn|your life total is (?:greater|less) than (?:or equal to )?your starting life total|~ is (?:tapped|untapped|attacking|equipped|enchanted)|you've [a-z ]+ this turn"
 
 ## Si se cumple esa condición para la carta q, que controla p.
 static func when(t: String, q: Dictionary, p: String) -> bool:
@@ -252,6 +296,8 @@ static func when(t: String, q: Dictionary, p: String) -> bool:
 		var f := Game.find_any(str(q.get("a", "-")))
 		if f.is_empty():
 			return false
+		if m.get_string(1) == "attacking":
+			return f[2].has("atk")
 		return Watch._colors(f[2]).has(Aura.COL[m.get_string(1)]) if Aura.COL.has(m.get_string(1)) else Watch._types(f[2]).to_lower().contains(m.get_string(1))
 	m = Combat.rx("an opponent has (\\d+) or less life").search(t)
 	if m:
@@ -310,6 +356,8 @@ static var _tf := -1
 static var _tl: Array = []
 static func types(c: Dictionary) -> String:
 	var o := ""
+	if c.has("atp"):
+		o += " " + str(c.atp)
 	if c.has("aty"):
 		o += " " + str(c.aty)
 	var f := Engine.get_process_frames()
@@ -326,3 +374,115 @@ static func types(c: Dictionary) -> String:
 		if e[0] == c.get("u", "-"):
 			o += " " + e[1]
 	return o
+
+# ---------------------------------------------------------------- objetivos
+
+## ¿Está protegida de lo que hago yo? Antimaleficio y velo.
+## ¿Cualquier maná vale para cualquier color?
+static func any_mana() -> bool:
+	_now()
+	if not _memo.has("any"):
+		_memo["any"] = said().contains("may spend mana as though it were mana of any color") and Combat.rx("(?m)(?:you|players) may spend mana as though it were mana of any color\\.?$").search(said()) != null
+	return _memo["any"]
+
+static func shielded(x: Array, src := {}) -> bool:
+	if Combat.has(x[1], "shroud"):
+		return true
+	if x[0] == Game.pid:
+		return false
+	if Combat.has(x[1], "hexproof"):
+		return true
+	var hx: Array = Game.state(x[0]).get("hxc", ["", []])
+	return hx[0] == Game._turn_key() and src.has("s") and Watch._colors(src).any(func(c): return hx[1].has(c))
+
+## Lo que hay que pagar para hacerla objetivo: ["{2}", "pay 2 life"...].
+static func wards(c: Dictionary, p: String) -> Array:
+	var o: Array = []
+	var rw := "ward(?:—| — | )((?:\\{[^}]+\\})+|pay \\d+ life|discard a card|sacrifice an? [a-z]+)"
+	var own := Combat.rx("(?:^|\\n|, )" + rw).search(Combat.text(c))
+	if own and not Aura.blank(c):
+		o.append(own.get_string(1))
+	for q in Game.state(p).get("zones", {}).get("bf", []):
+		for m in Combat.rx("(?m)^(?:[a-z ]+ — )?(equipped creature|enchanted creature|(?:other )?[a-z ]+? you control(?: with counters on them)?) (?:gets? [^ ]+ and )?ha(?:s|ve) [^\"\\n]*?\"?" + rw).search_all(Combat.text(q)):
+			var w := m.get_string(1)
+			var ok := false
+			if w.begins_with("equipped") or w.begins_with("enchanted cr"):
+				ok = q.get("a", "") == c.u
+			elif w.begins_with("other") and q.u == c.u:
+				ok = false
+			elif w.contains("commander"):
+				ok = c.get("cm", false)
+			elif w.contains("with counters"):
+				ok = c.get("c", {}).size() > 0
+			else:
+				ok = w.contains("permanent") or More.fits(c, More.one(w.replace("other ", "").replace(" you control", "").strip_edges()), "") and (not w.contains("creature") or Game.is_creature(c))
+			if ok:
+				o.append(m.get_string(2))
+	var vx := Combat.rx("(?:^|\\n)[^\\n.]*(?:has )?ward \\{x\\}, where x is ([^.\\n]+)").search(Combat.text(c))
+	if vx:
+		o = o.filter(func(w): return not w.contains("{x}"))
+		var n := More.value(vx.get_string(1), c, p)
+		if n > 0:
+			o.append("{%d}" % n)
+	if c.get("cm", false):
+		for m in Combat.rx("spells your opponents cast that target (?:one or more )?commanders? you control cost (\\{\\d+\\}) more to cast").search_all(said(p)):
+			o.append(m.get_string(1))
+	return o
+
+## Dónde busco en mi biblioteca: entera, las cuatro de arriba (Aven Mindcensor) o nada (Ashiok).
+static func hunt() -> Array:
+	var l: Array = Game.me.zones.lib
+	for p in Game.players():
+		if p == Game.pid:
+			continue
+		var t := said(p)
+		if t.contains("if an opponent would search a library, that player searches the top four cards of that library instead"):
+			l = l.slice(0, 4)
+		if t.contains("spells and abilities your opponents control can't cause their controller to search their library"):
+			Game.say("no puede buscar en su biblioteca.")
+			return []
+	return l
+
+## Coste de una habilidad, con lo que la abarata.
+static func cheaper(c: Dictionary, a: Dictionary, cost: String) -> String:
+	var t := said()
+	if a.get("eff", "") == "equip":
+		for m in Combat.rx("equipment you control have equip (\\{\\d+\\})(?: as long as ([^.\\n]+))?").search_all(t):
+			if m.get_string(2) == "" or when(m.get_string(2), c, Game.pid):
+				return m.get_string(1)
+	var ty := Watch._types(c).to_lower()
+	var off := 0
+	for m in Combat.rx("(?:activated abilities of (creatures|artifacts|[a-z]+s|other creatures) you control|(equip) abilities you activate|abilities you activate) cost \\{(\\d+)\\} less to activate").search_all(t):
+		if m.get_string(2) == "equip" and a.get("eff", "") != "equip":
+			continue
+		if m.get_string(1) != "" and not ty.contains(More.one(m.get_string(1).replace("other ", ""))):
+			continue
+		off += int(m.get_string(3))
+	if off > 0:
+		var g := Combat.rx("\\{(\\d+)\\}").search(cost)
+		if g:
+			var n := maxi(0, int(g.get_string(1)) - off)
+			if n == 0 and Combat.rx("\\{[wubrgc]").search(cost) == null and t.contains("less than one mana"):
+				n = 1
+			cost = cost.replace(g.get_string(0), "{%d}" % n if n > 0 else "")
+	return cost
+
+## Criaturas mías que tienen que atacar y aún pueden.
+static func must_go() -> Array:
+	var all: String = said()
+	return Game.me.zones.bf.filter(func(c):
+		if c.has("atk") or c.t or not Game.is_creature(c) or barred(c, "attack") or Combat.has(c, "defender"):
+			return false
+		if c.get("ma", "") == Game._turn_key() or c.has("gd"):
+			return true
+		return Combat.rx("(?:~|this creature|" + Combat.rx("[^a-z0-9 ]").sub(str(c.get("n", "~~")).to_lower().get_slice(",", 0), ".", true) + ")[^.\\n]{0,40}attacks each combat if able").search(Combat.text(c)) != null)
+
+## "Las armas ... no se usan": habilidades activadas prohibidas (Collector Ouphe, Cursed Totem...).
+static func dead_ability(c: Dictionary) -> String:
+	var ty := Watch._types(c).to_lower()
+	for p in Game.players():
+		for q in Game.state(p).get("zones", {}).get("bf", []):
+			for m in Combat.rx("activated abilities of (artifacts|creatures)( your opponents control)? can't be activated").search_all(Combat.text(q)):
+				if ty.contains(m.get_string(1).trim_suffix("s")) and not (m.get_string(2) != "" and p == Game.pid):
+					return str(q.n)
+	return ""

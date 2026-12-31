@@ -287,8 +287,47 @@ func obey(e: Dictionary) -> void:
 					low.shuffle()
 					me.zones.lib = me.zones.lib.filter(func(c): return not u.has(c.u)) + low
 					_commit()
+		"home":
+			for c in me.zones.bf.filter(func(q): return is_creature(q) and q.o != pid):
+				give(c.u, c.o)
+		"newhand":
+			var h: Array = me.zones.hand.map(func(c): return c.u)
+			move(h, "lib" if e.get("lib", false) else "gy", {"quiet": true})
+			if e.get("lib", false):
+				shuffle_library()
+			draw_cards(int(e.n))
+		"must":
+			edit(mine.call(e.u), func(c): c["ma"] = _turn_key())
+		"hurt":
+			for u in mine.call(e.u):
+				if self == Game and not find(u).is_empty():
+					W._fire("hurt", pid, {"c": _pub(find(u)[2]), "n": int(e.get("n", 0))})
+		"rad":
+			me["rad"] = maxi(0, int(me.get("rad", 0)) + int(e.n))
+			_commit()
+		"noatk":
+			me["noatk"] = [_turn_key(), str(e.get("you", ""))]
+			_commit()
+		"strip":
+			edit(mine.call(e.u), func(c): c["lk"] = c.get("lk", []) + e.kw)
+		"nodmg":
+			edit(mine.call(e.u), func(c): c["nd"] = str(e.how))
+		"lend":
+			var perm: bool = e.get("perm", false)
+			var slot: String = ("ga" if perm else "gb") if e.get("ab", false) else ("gq" if perm else "gt")
+			edit(mine.call(e.u), func(c): c[slot] = (str(c[slot]) + "\n" if c.has(slot) else "") + str(e.tx))
+			if e.get("kw", []).size() > 0:
+				grant(mine.call(e.u), 0, 0, e.kw, perm)
+		"takeex":
+			for u in e.u:
+				var f := find(u)
+				if not f.is_empty() and f[0] in ["ex", "gy"]:
+					give(u, e.who, f[0], str(e.to))
 		"aty":
-			edit(mine.call(e.u), func(c): c["aty"] = str(e.ty))
+			edit(mine.call(e.u), func(c):
+				var slot := "atp" if e.get("perm", false) else "aty"
+				if not (" " + str(c.get(slot, "")) + " ").contains(" " + str(e.ty) + " "):
+					c[slot] = (str(c.get(slot, "")) + " " + str(e.ty)).strip_edges())
 		"burnall":
 			var dead: Array = me.zones.bf.filter(func(c): return is_creature(c) and c.u != e.but and Combat.pt(c).y <= int(e.n) and not Combat.has(c, "indestructible")).map(func(c): return c.u)
 			if self == Game:
@@ -324,7 +363,12 @@ func obey(e: Dictionary) -> void:
 			for u in mine.call(e.u):
 				move([u], "ex", {"quiet": true})
 				if not find(u).is_empty():
-					move([u], "bf", {"put": true, "tapped": true} if e.get("tap", false) else {"put": true})
+					var how := {"put": true}
+					if e.get("tap", false):
+						how["tapped"] = true
+					if e.get("flip", false):
+						how["with"] = {"f": 1}
+					move([u], "bf", how)
 		"exgy":
 			var l: Array = e.u.filter(func(u): return not find(u).is_empty() and find(u)[0] == "gy")
 			if l.size() > 0:
@@ -518,6 +562,7 @@ func _flush() -> void:
 
 func _commit() -> void:
 	Aura._frame = -1
+	Extra.fresh()
 	# si ya se coloca a mano, lo que entra busca sitio sin mover lo demás
 	if by_hand():
 		_pin()
@@ -548,6 +593,8 @@ func public_state() -> Dictionary:
 	return s
 
 func online(p: String) -> bool:
+	if Replay.viewing:
+		return true
 	return p == pid or now() - last_seen.get(p, -99.0) < 16.0
 
 func state(p: String) -> Dictionary:
@@ -688,9 +735,14 @@ func act(k: String, n := 1) -> void:
 
 func _pub(c: Dictionary) -> Dictionary:
 	var k := _clean(c)
-	for f in ["f", "fd", "a"]:
+	# lo prestado también cuenta para lo que salta al morir
+	for f in ["f", "fd", "a", "gt", "gp", "gq", "atp", "aty"]:
 		if c.has(f):
 			k[f] = c[f]
+	if self == Game and c.has("u") and not find(c.u).is_empty() and find(c.u)[0] == "bf":
+		var gx := Extra.quotes(c, pid)
+		if gx.size() > 0:
+			k["gx"] = gx
 	return k
 
 # ---------------------------------------------------------------- red
@@ -755,6 +807,7 @@ func _on_msg(from: String, m: Dictionary) -> void:
 				s["_q"] = m.q
 				others[from] = s
 				Aura._frame = -1
+				Extra.fresh()
 				if is_new:
 					_send = true
 					table_changed.emit()
@@ -819,12 +872,13 @@ func _table_moved() -> void:
 	var k := _turn_key()
 	if table.on and k != _last_turn:
 		_last_turn = k
-		if me.zones.bf.any(func(c): return c.has("tp") or c.has("tk") or c.has("bt") or c.has("gt") or c.has("aty")):
+		if me.zones.bf.any(func(c): return c.has("tp") or c.has("tk") or c.has("bt") or c.has("gt") or c.has("aty") or c.has("lk") or c.has("nd") or c.has("gb")):
 			for c in me.zones.bf:
 				c.erase("tp")
 				c.erase("bt")
 				c.erase("gt")
-				c.erase("aty")
+				for z in ["aty", "lk", "nd", "gb"]:
+					c.erase(z)
 				c.erase("tk")
 			_commit()
 		if table.active == pid and me.gid == table.gid and int(table.turn) > 0:
@@ -876,7 +930,9 @@ func _event(from: String, e: Dictionary) -> void:
 				c.erase("py")
 				c.erase("atk")
 				undo_stack.clear()
-				me.zones.bf.append(c)
+				if str(e.get("zone", "bf")) == "hand":
+					c["free"] = true
+				me.zones[str(e.get("zone", "bf")) if str(e.get("zone", "bf")) in ["bf", "hand"] else "bf"].append(c)
 				_commit()
 		"ret":
 			if e.to == pid and e.gid == me.gid:
@@ -962,7 +1018,7 @@ func _deal() -> void:
 		"zones": {"lib": [], "hand": [], "bf": [], "gy": [], "ex": [], "cmd": []}}, true)
 	me.merge(keep, true)
 	me["cmds"] = []
-	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "easy", "xt", "xc", "ph", "dly", "safe", "fog", "cb", "speed", "spk", "dr", "gyo", "ini", "dun", "fbk", "ring", "nomax", "ban", "sure", "cs"]:
+	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "easy", "xt", "xc", "ph", "dly", "safe", "fog", "cb", "speed", "spk", "dr", "gyo", "noatk", "fogme", "hxc", "rad", "ini", "dun", "fbk", "ring", "nomax", "ban", "sure", "cs"]:
 		me.erase(k)
 	for c in deck.cards:
 		for i in int(c.q):
@@ -1061,6 +1117,8 @@ func default_row(c: Dictionary) -> int:
 	return 2 if en.contains("Land") else 1
 
 func is_creature(c: Dictionary) -> bool:
+	if c.has("a") and Combat.rx("(?m)^reconfigure").search(Combat.text(c)):
+		return false
 	if c.has("u") and not c.get("fd", false) and Cards.db.get(str(c.get("s", "")), {}).get("type", "").contains("God"):
 		var dv := Combat.rx("as long as your devotion to ([a-z ]+?) is less than (\\w+), [^.]*isn't a creature").search(Combat.text(c))
 		if dv:
@@ -1223,15 +1281,20 @@ func _enter(k: Dictionary, src: String, slow: Array, asks: Array) -> void:
 				if not k.has("c"):
 					k["c"] = {}
 				k.c[em.get_string(2)] = int(k.c.get(em.get_string(2), 0)) + by
-	var cp := Combat.rx("you may have (?:~|this [a-z]+|[^.\\n]{1,40}?) enter(?: the battlefield)? as a copy of (?:any|an?|another) ([^.,\\n]*?)(?: on the battlefield)?(?: with mana value [^.,]*)?(?=[.,]|$)").search(Combat.text(k))
+	var cp := Combat.rx("you may have (?:~|this [a-z]+|[^.\\n]{1,40}?) enter(?: the battlefield)?(?: tapped)? as a copy of (?:any|an?|another) ([^.,\\n]*?)(?: on the battlefield)?(?: with mana value [^.,]*)?(?=[.,]|$)").search(Combat.text(k))
 	if cp:
 		asks.append([k.u, {"copy": cp.get_string(1)}])
+		if Combat.text(k).contains("enter tapped as a copy"):
+			k.t = true
 	var ins := Combat.rx("if (?:~|this [a-z]+|[^.,\\n]{1,40}) would enter, (?:you may )?(discard|sacrifice) (an?|two) ([a-z ]*?)(?: cards?)? instead").search(Combat.text(k))
 	var opt := Combat.rx("(?m)^as [^\\n]*enters, choose ((?!a |an |two |any |another)[a-z][a-z' ]+(?:, [a-z][a-z' ]+)*,? or [a-z][a-z' ]+)").search(Combat.text(k))
 	if opt:
 		asks.append([k.u, {"opts": Array(opt.get_string(1).replace(", or ", ",").replace(" or ", ",").replace(", ", ",").split(","))}])
 	elif Combat.rx("(?m)^as [^\\n]*enters, choose a (?:card|permanent) type").search(Combat.text(k)):
 		asks.append([k.u, {"opts": ["creature", "artifact", "enchantment", "land", "instant", "sorcery", "planeswalker"]}])
+	var num := Combat.rx("(?m)^as [^\\n]*enters, choose a number between (\\d+) and (\\d+)").search(Combat.text(k))
+	if num:
+		asks.append([k.u, {"opts": range(int(num.get_string(1)), int(num.get_string(2)) + 1).map(func(n): return str(n))}])
 	if Combat.own(k, "riot") or is_creature(k) and not k.get("k", false) and Extra.said().contains("creatures you control have riot"):
 		asks.append([k.u, {"riot": true}])
 	if ins:
@@ -1254,12 +1317,62 @@ func _enter(k: Dictionary, src: String, slow: Array, asks: Array) -> void:
 
 ## o: index, row, tapped, bottom, fd, quiet
 func move(uids: Array, zone: String, o := {}) -> void:
+	if zone == "bf" and self == Game and me.get("mode", "") != "manual" and not o.get("cast", false):
+		# Grafdigger's Cage y Soulless Jailer no dejan salir de ahí
+		var jail := ""
+		for p in players():
+			var ts: String = Extra.said(p)
+			if ts.contains("creature cards in graveyards and libraries can't enter the battlefield"):
+				jail += "cl"
+			if ts.contains("permanent cards in graveyards can't enter the battlefield"):
+				jail += "p"
+		if jail != "":
+			var stop: Array = uids.filter(func(u):
+				var f := find(u)
+				if f.is_empty() or not f[0] in ["gy", "lib"]:
+					return false
+				return f[0] == "gy" and jail.contains("p") or jail.contains("cl") and is_creature(f[2]))
+			if stop.size() > 0:
+				say("%s no puede salir de ahí." % tag(find(stop[0])[2]))
+				uids = uids.filter(func(u): return not stop.has(u))
+				if uids.is_empty():
+					return
+	if zone == "gy" and self == Game:
+		# Blightsteel Colossus y parecidos vuelven a la biblioteca
+		var back: Array = uids.filter(func(u): return not find(u).is_empty() and not find(u)[2].get("k", false) and Combat.rx("would be put into a graveyard from anywhere, reveal [^.]* and shuffle it into its owner's library instead").search(Combat.text(find(u)[2])) != null)
+		if back.size() > 0:
+			move(back, "lib", {"quiet": true})
+			shuffle_library()
+			say("lo que iba al cementerio se baraja en la biblioteca.")
+			uids = uids.filter(func(u): return not back.has(u))
+	if self == Game and me.get("mode", "") != "manual" and o.get("sac", false) and int(table.phase) == 6 and table.active == pid:
+		# Zurgo: en tu paso final esos guerreros no se sacrifican
+		for m in Combat.rx("during your end step, ([a-z]+) tokens you control have \"this token can't be sacrificed").search_all(Purse._said() if false else "\n".join(me.zones.bf.map(func(c): return Combat.text(c)))):
+			uids = uids.filter(func(u): return find(u).is_empty() or not (find(u)[2].get("k", false) and W._types(find(u)[2]).to_lower().contains(m.get_string(1))))
+			if uids.is_empty():
+				say("no se sacrifican.")
+				return
+	if zone == "gy" and self == Game and me.get("mode", "") != "manual" and not Extra.to_exile(self):
+		var vren := false
+		for p in players():
+			if p != pid and Combat.rx("if a (?:nontoken )?creature an opponent controls would die, (?:instead )?exile it(?: instead)?").search(Extra.said(p)):
+				vren = true
+		if vren:
+			var dead: Array = uids.filter(func(u): return not find(u).is_empty() and find(u)[0] == "bf" and is_creature(find(u)[2]) and not find(u)[2].get("k", false))
+			if dead.size() > 0:
+				say("lo que iba a morir se exilia.")
+				move(dead, "ex", o)
+				uids = uids.filter(func(u): return not dead.has(u))
+				if uids.is_empty():
+					return
 	if zone == "gy" and self == Game and me.get("mode", "") != "manual" and Extra.to_exile(self):
 		var toks: Array = uids.filter(func(u): return not find(u).is_empty() and find(u)[2].get("k", false))
 		var rest: Array = uids.filter(func(u): return not toks.has(u))
 		if rest.size() > 0:
 			say("lo que iba al cementerio se exilia.")
 			move(rest, "ex", o)
+			if Extra.void_by(self):
+				edit(rest, func(c): c["c"] = c.get("c", {}).merged({"vacío": 1}, true))
 		if toks.is_empty():
 			return
 		uids = toks
@@ -1328,14 +1441,20 @@ func move(uids: Array, zone: String, o := {}) -> void:
 				k.erase("cst")
 			if o.has("with"):
 				k.merge(o.with, true)
+				if o.with.has("f") and not o.has("row"):
+					k["r"] = default_row(k)
 			if src != "bf":
 				if (src in ["hand", "cmd"] or o.get("cast", false)) and not o.get("tapped", false) and not o.get("put", false):
-					ev["land" if default_row(k) == 2 else "cast"].append(_pub(k))
+					var pk := _pub(k)
+					pk["from"] = src
+					ev["land" if default_row(k) == 2 else "cast"].append(pk)
 					if src in ["hand", "cmd"] and not k.get("fd", false):
 						paid.append([k, src])
 				else:
 					acts["remove"] = 1
-				ev.enter.append(_pub(k))
+				var ek := _pub(k)
+				ek["from"] = src
+				ev.enter.append(ek)
 			_loyalty(k)
 			if src != "bf" and not o.has("tapped"):
 				_enter(k, src, slow, asks)
@@ -1404,7 +1523,7 @@ func move(uids: Array, zone: String, o := {}) -> void:
 		if ev[k].size() > 0:
 			sig({"e": k, "cards": ev[k]})
 	for c in ev.enter:
-		if self == Game and str(Cards.db.get(str(c.get("s", "")), {}).get("type", "")).contains("Saga") and not find(c.u).is_empty() and int(find(c.u)[2].get("c", {}).get("capítulo", 0)) == 1:
+		if self == Game and is_saga(c) and not find(c.u).is_empty() and int(find(c.u)[2].get("c", {}).get("capítulo", 0)) == 1:
 			W.happened.call_deferred(pid, {"e": "chapter", "c": c, "n": 1})
 	for k in acts:
 		act(k, acts[k])
@@ -1542,13 +1661,17 @@ func tidy(uids := []) -> void:
 			c.erase("py")
 	_commit()
 
+## Solo si la cara que se ve es una saga: hay criaturas que lo son por detrás.
+func is_saga(c: Dictionary) -> bool:
+	return not c.get("fd", false) and Watch._types(c).contains("Saga")
+
 func _loyalty(k: Dictionary) -> void:
 	var l := str(Cards.face(k.s, int(k.get("f", 0))).get("l", ""))
 	if l.is_valid_int():
 		k["c"] = {"lealtad": int(l)}
-	elif str(Cards.db.get(k.s, {}).get("type", "")).contains("Class"):
+	elif Watch._types(k).contains("Class"):
 		k["c"] = {"nivel": 1}
-	elif str(Cards.db.get(k.s, {}).get("type", "")).contains("Saga") and not k.get("fd", false):
+	elif is_saga(k):
 		k["c"] = {"capítulo": 1}
 
 func _insert(a: Array, c: Dictionary, idx: int, row: int) -> void:
@@ -1594,6 +1717,9 @@ func draw_cards(n: int) -> void:
 		sig({"e": "draw", "n": got})
 
 func top_to(n: int, zone: String, fd := false) -> void:
+	if zone == "gy" and self == Game:
+		var nl: int = me.zones.lib.slice(0, n).filter(func(c): return default_row(c) != 2).size()
+		sig({"e": "mill", "n": mini(n, me.zones.lib.size()), "nl": nl})
 	var u: Array = []
 	for c in me.zones.lib.slice(0, n):
 		u.append(c.u)
@@ -1687,6 +1813,7 @@ func untap_all() -> void:
 	var any: bool = me.zones.bf.any(func(c): return c.t and not c.get("nu", false))
 	phase_in()
 	var held: Array = []
+	var up: Array = me.zones.bf.filter(func(c): return c.t).map(func(c): return c.u)
 	for c in me.zones.bf:
 		if self == Game and me.mode == "manual":
 			if not c.get("nu", false):
@@ -1696,6 +1823,10 @@ func untap_all() -> void:
 		elif c.t and not c.get("nu", false):
 			held.append(tag(c))
 	_commit()
+	if self == Game and me.mode != "manual":
+		for c in me.zones.bf:
+			if up.has(c.u) and not c.t:
+				W._fire("untapped", pid, {"c": c})
 	if held.size() > 0:
 		say("%s no se endereza." % ", ".join(held))
 	say("endereza todo.")
@@ -1837,7 +1968,7 @@ func copy_card(src: Dictionary, count := 1) -> void:
 	sig({"e": "create", "cards": me.zones.bf.slice(-count).map(_pub)})
 	sig({"e": "enter", "cards": me.zones.bf.slice(-count).map(_pub)})
 
-func give(uid: String, to: String, from := "bf") -> void:
+func give(uid: String, to: String, from := "bf", zone := "bf") -> void:
 	var f := find(uid)
 	if f.is_empty() or f[0] != from:
 		return
@@ -1847,7 +1978,7 @@ func give(uid: String, to: String, from := "bf") -> void:
 		c["r"] = default_row(c)
 	undo_stack.clear()
 	var k := c.duplicate(true)
-	event({"t": "give", "to": to, "gid": me.gid, "card": k})
+	event({"t": "give", "to": to, "gid": me.gid, "card": k, "zone": zone})
 	say("da el control de %s a %s." % [tag(c), pname(to)])
 	_commit()
 	act("change")
@@ -1942,6 +2073,7 @@ func roll(sides: int, count := 1) -> void:
 func can_turn() -> bool:
 	return table.active == pid or not online(table.active) or state(table.active).get("dead", false)
 
+var _musted := ""
 func set_phase(i: int) -> void:
 	if not table.on or not can_turn():
 		notice.emit("Es el turno de %s." % pname(table.active))
@@ -1949,6 +2081,12 @@ func set_phase(i: int) -> void:
 	if i >= PHASES.size():
 		pass_turn()
 		return
+	if self == Game and i > 4 and int(table.phase) <= 4 and table.active == pid and me.mode != "manual" and _musted != _turn_key():
+		var l := Extra.must_go()
+		if l.size() > 0:
+			_musted = _turn_key()
+			notice.emit(Lang.x("%s tiene que atacar si puede. Si no puede, vuelve a pasar.") % l[0].n)
+			return
 	if self == Game and i == 4 and int(table.phase) > 4 and table.active == pid and me.mode != "manual":
 		# un combate por turno, salvo que algo dé otro
 		if int(me.get("xc", 0)) > 0:
