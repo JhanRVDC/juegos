@@ -20,7 +20,7 @@ static func own(c: Dictionary, kw: String) -> bool:
 
 ## Suya o de prestado, por otra carta o puesta a mano.
 static func has(c: Dictionary, kw: String) -> bool:
-	return own(c, kw) or c.has("u") and Aura.gained(c).has(kw)
+	return own(c, kw) and not Aura.blank(c) or c.has("u") and Aura.gained(c).has(kw)
 
 static func num(v, n := 0) -> int:
 	return int(str(v)) if str(v).is_valid_int() else n
@@ -59,6 +59,10 @@ static func pt(c: Dictionary, _board := []) -> Vector2i:
 
 ## La fuerza y resistencia base, si se le ha cambiado a mano.
 static func base(c: Dictionary, v: Vector2i) -> Vector2i:
+	if c.has("u"):
+		for x in Aura.all():
+			if x[2].get("who", "") == "host" and x[2].has("bp") and x[1].get("a", "") == c.u:
+				return Vector2i(int(x[2].bp), int(x[2].bt))
 	for k in ["bt", "bp"]:
 		if c.has(k):
 			return Vector2i(int(c[k][0]), int(c[k][1]))
@@ -85,6 +89,8 @@ static func can_block(b: Dictionary, a: Dictionary) -> bool:
 			if q.get("a", "") == b.get("u", "?") and rx("(?:equipped|enchanted) creature can't (?:attack or )?block").search(text(q)):
 				return false
 	if (a.has("rb") or text(a).contains("can't be blocked by creatures with greater power") or has(a, "skulk")) and Watch.power(b) > Watch.power(a):
+		return false
+	if has(a, "shadow") != has(b, "shadow"):
 		return false
 	if b.get("t", false) or has(b, "decayed") or text(b).contains("can't block"):
 		return false

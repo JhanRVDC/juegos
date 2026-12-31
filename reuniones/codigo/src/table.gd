@@ -163,6 +163,11 @@ func _ready() -> void:
 	Game.table_changed.connect(_seedborn)
 	Game.changed.connect(_easy_check)
 	Game.table_changed.connect(_easy_check)
+	var dt := Timer.new()
+	dt.wait_time = 0.4
+	dt.autostart = true
+	dt.timeout.connect(_later_step)
+	add_child(dt)
 	var rp := Timer.new()
 	rp.wait_time = 20.0
 	rp.autostart = true
@@ -844,6 +849,25 @@ func _entering(u: String, how: Dictionary) -> void:
 	if how.has("counters"):
 		_num("¿Con cuántos contadores entra? (%s)" % how.counters, "Poner", func(n): Game.counter([u], how.counters, n))
 		return
+	if how.has("instead"):
+		var r := Resolver.new(self)
+		add_child(r)
+		var w: Array = how.instead
+		var hold: Array = Game.me.zones.hand if w[0] == "discard" else Game.me.zones.bf
+		var noun := More.one(str(w[2]).replace("untapped ", ""))
+		var l: Array = hold.filter(func(c): return c.u != u and (w[2] == "" or More.fits(c, noun, "")) and not (str(w[2]).contains("untapped") and c.t))
+		var got := await r.cards("¿Qué descartas para que entre?" if w[0] == "discard" else "¿Qué sacrificas para que entre?", l.map(func(c): return [Game.pid, c]), int(w[1])) if l.size() >= int(w[1]) else []
+		r.queue_free()
+		Game.move(got.map(func(x): return x[1].u) if got.size() == int(w[1]) else [u], "gy")
+		return
+	if how.has("color"):
+		var r := Resolver.new(self)
+		add_child(r)
+		var k: String = await r._pick_one("¿Qué color eliges?", ["Blanco", "Azul", "Negro", "Rojo", "Verde"].map(func(x): return Lang.x(x)), false)
+		r.queue_free()
+		if k != "":
+			Game.edit([u], func(c): c["note"] = k)
+		return
 	if how.has("copy"):
 		var r := Resolver.new(self)
 		add_child(r)
@@ -1437,12 +1461,64 @@ func _ask_keep() -> bool:
 		h.add_theme_constant_override("separation", 10)
 		_keep.add_child(h)
 		h.add_child(UI.label("¿Te quedas esta mano?", 18))
-		h.add_child(UI.button("Me la quedo", func(): Game.set_me({"kept": Game.me.gid}), true))
+		h.add_child(UI.button("Me la quedo", func():
+			Game.set_me({"kept": Game.me.gid})
+			_opening(), true))
 		h.add_child(UI.button("Mulligan", Game.mulligan))
 		add_child(_keep)
 		_keep.reset_size()
 	_keep.position = Vector2(hand_box.position.x + (hand_box.size.x - _keep.size.x) / 2, hand_box.position.y - _keep.size.y - 6)
 	return false
+
+## Cartas con las que se puede empezar en la mesa.
+func _opening() -> void:
+	for c in Game.me.zones.hand.duplicate():
+		if Combat.rx("opening hand[^.]*you may begin the game with").search(Combat.text(c)):
+			if Combat.text(c).contains("not the starting player") and Game.table.active == Game.pid:
+				continue
+			if await ask_yes("Mano inicial", Lang.x("¿Empiezas con %s en la mesa?") % Cards.display_name(c.s, c.n), "Sí", "No"):
+				Game.move([c.u], "bf", {"put": true})
+				if Combat.text(c).contains("exile a card from your hand"):
+					var r := Resolver.new(self)
+					add_child(r)
+					for x in await r.cards("¿Qué carta exilias?", Game.me.zones.hand.map(func(q): return [Game.pid, q])):
+						Game.move([x[1].u], "ex")
+					r.queue_free()
+
+var _dueing := false
+## Lo aplazado que ya toca, y las criaturas atadas a un aura que se ha ido.
+func _later_step() -> void:
+	if _dueing or resolving or not Game.in_game():
+		return
+	var lost: Array = Game.me.zones.bf.filter(func(c): return c.has("bind") and Game.find(c.bind).is_empty() or c.has("bind") and Game.find(c.bind)[0] != "bf").map(func(c): return c.u)
+	if lost.size() > 0:
+		Game.move(lost, "gy", {"sac": true})
+	var l := Rules.due()
+	if l.is_empty():
+		return
+	_dueing = true
+	Game.set_me({"dly": Game.me.dly.filter(func(d): return not l.has(d))})
+	for d in l:
+		var m := Combat.rx("^(?:you may )?(exile|sacrifice|return|destroy) (it|them|that token|those tokens|the tokens?|that creature|those creatures|~)").search(d.eff)
+		var pay := Combat.rx("^pay ((?:\\{[^}]+\\})+)\\. if you don't, you lose the game").search(d.eff)
+		if pay:
+			if await ask_yes(Cards.display_name(d.src.s, d.src.n), Lang.x("Tienes que pagar %s o pierdes la partida.") % pay.get_string(1).to_upper(), "Pagar", "No puedo: pierdo"):
+				Purse.owe(pay.get_string(1).to_upper(), 0, d.src, true)
+				Game._commit()
+			else:
+				Game.concede()
+		elif m:
+			var act: String = {"exile": "ex", "return": "hand"}.get(m.get_string(1), "gy")
+			Game.say("%s: %s." % [Game.tag(d.src), Lang.x("toca lo que estaba pendiente")])
+			for x in ([[Game.pid, d.src.u]] if m.get_string(2) == "~" else d.u):
+				if x[0] == Game.pid:
+					if not Game.find(x[1]).is_empty() and Game.find(x[1])[0] == "bf":
+						Game.move([x[1]], act, {"sac": true} if m.get_string(1) == "sacrifice" else {})
+				else:
+					Game.tell(x[0], {"act": act, "u": [x[1]], "src": d.src}, "do" if Game.is_bot(x[0]) else "ask")
+		else:
+			await _carry(d.src, d.eff, d.eff)
+	_dueing = false
 
 func _auto_step() -> void:
 	# mientras haya algo en la pila, los demás pueden responder
@@ -1464,7 +1540,7 @@ func _auto_step() -> void:
 		if not is_inside_tree() or Game._turn_key() != key or int(Game.table.phase) != ph - 1 or Game.me.mode != "auto":
 			return
 		Game.set_phase(ph)
-		if ph == 2:
+		if ph == 2 and not Game.me.zones.bf.any(func(c): return Combat.text(c).contains("skip your draw step")):
 			Game.draw_cards(1)
 		await _auto_triggers()
 
@@ -2579,7 +2655,7 @@ func _check_end() -> void:
 
 ## La IA te pide algo: perder vidas, mandar una carta al cementerio, bloquear...
 func _asked(from: String, e: Dictionary) -> void:
-	if e.t != "ask" or not Game.is_bot(from) and not str(e.get("act", "")) in ["life", "draw", "mill", "discard", "sac", "wipe", "gy", "ex", "hand", "lib", "take", "tap", "count", "counter", "attack", "blink", "exgy", "takegy", "extop", "mktoken", "phase", "flag", "poison", "show", "eff", "livingdeath"]:
+	if e.t != "ask" or not Game.is_bot(from) and not str(e.get("act", "")) in ["life", "draw", "mill", "discard", "sac", "wipe", "gy", "ex", "hand", "lib", "take", "tap", "count", "counter", "attack", "blink", "exgy", "takegy", "extop", "mktoken", "phase", "flag", "poison", "show", "eff", "livingdeath", "warp", "gytop", "gybot"]:
 		return
 	if e.get("ok", false) and (Game.is_bot(from) or Game.now() - float(Game.struck.get(from, -999.0)) < 180):
 		Game.obey(e)
@@ -2616,7 +2692,7 @@ func _asked(from: String, e: Dictionary) -> void:
 		tl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		v.add_child(tl)
 	var n := absi(int(e.get("n", 0)))
-	var what: String = {"gy": "Al cementerio", "ex": "Al exilio", "hand": "A la mano", "lib": "A la biblioteca", "take": "Dar el control", "takegy": "Dársela", "exgy": "Exiliarlas", "mktoken": "Crear la ficha", "extop": "Exiliar %d de arriba" % n, "blink": "Exiliarla y devolverla", "phase": "Que salga de fase", "flag": "Vale", "poison": "Recibir %d de veneno" % n, "show": "Enseñar mi mano", "livingdeath": "Cambiar mesa y cementerio", "life": "Perder %d" % n if int(e.get("n", 0)) < 0 else "Ganar %d" % n,
+	var what: String = {"gy": "Al cementerio", "ex": "Al exilio", "hand": "A la mano", "lib": "A la biblioteca", "take": "Dar el control", "takegy": "Dársela", "exgy": "Exiliarlas", "mktoken": "Crear la ficha", "extop": "Exiliar %d de arriba" % n, "blink": "Exiliarla y devolverla", "phase": "Que salga de fase", "flag": "Vale", "poison": "Recibir %d de veneno" % n, "show": "Enseñar mi mano", "livingdeath": "Cambiar mesa y cementerio", "warp": "Barajarla y enseñar la de arriba", "gytop": "Ponerla encima de la biblioteca", "gybot": "Mi cementerio, al fondo de la biblioteca", "life": "Perder %d" % n if int(e.get("n", 0)) < 0 else "Ganar %d" % n,
 		"discard": "Descartar una al azar" if n < 2 else "Descartar %d al azar" % n, "draw": "Robar %d" % n, "mill": "Moler %d" % n, "tap": "Girarla o enderezarla", "count": "Poner los contadores", "sac": "Sacrificar la peor criatura", "wipe": "Mis criaturas al %s" % ("exilio" if e.get("to_ex", false) else "cementerio")}.get(e.act, "Hacerlo")
 	var end := func():
 		Game.tell(from, {}, "done")
@@ -2679,6 +2755,8 @@ func _blocks(from: String, e: Dictionary) -> void:
 			return [a, f[2] if not f.is_empty() else {}])
 	var show := func():
 		var r := Combat.resolve(pairs.call(), ab, Game.me.zones.bf)
+		if Rules.safe(Game):
+			r.dmg = 0
 		var t := "Recibes %d. Te quedas en %d." % [r.dmg, int(Game.me.life) - r.dmg]
 		var nm := func(l: Array): return ", ".join(l.map(func(u):
 			var q := Game.find_any(u)
@@ -2747,6 +2825,8 @@ func _blocks(from: String, e: Dictionary) -> void:
 		var t: Array = pr.filter(func(q): return not q[1].is_empty()).map(func(q): return "%s con %s" % [Game.tag(q[0]), Game.tag(q[1])])
 		if t.size() > 0:
 			Game.say("bloquea %s." % ", ".join(t))
+		if Rules.safe(Game):
+			r.dmg = 0
 		if r.dmg > 0:
 			Game.set_life(int(Game.me.life) - r.dmg)
 		if r.poison > 0:

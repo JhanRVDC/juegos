@@ -218,3 +218,30 @@ static func _quick(a: Dictionary, t: String) -> bool:
 	if a.eff == "equip" or a.eff.begins_with("add ") or Combat.rx("^[+−-]?(\\d+|x)$").search(a.cost) or a.text.to_lower().contains("as a sorcery") or a.text.to_lower().contains("during your turn"):
 		return false
 	return not (a.text.begins_with("Unearth") or a.text.begins_with("Embalm") or a.text.begins_with("Eternalize") or a.text.begins_with("Transmute") or a.text.begins_with("Scavenge"))
+
+## Protección hasta mi próximo turno: el daño no me llega.
+static func safe(g) -> bool:
+	if not g.me.has("safe"):
+		return false
+	if g.table.active == g.pid and int(g.table.turn) > int(g.me.safe):
+		g.me.erase("safe")
+		return false
+	return true
+
+## Lo que se dejó para más adelante y ya toca.
+static func due() -> Array:
+	var now := Game._turn_key()
+	var ph := int(Game.table.phase)
+	return Game.me.get("dly", []).filter(func(d):
+		var w := str(d.w)
+		var same: bool = d.key == now
+		var my: bool = not w.begins_with("your") or Game.table.active == Game.pid
+		if w == "end of combat":
+			return ph >= 5 or not same
+		if w.contains("upkeep"):
+			return not same and my and ph >= 1
+		if w.contains("main"):
+			return my and ph >= 3 and (not same or int(d.ph) < 3)
+		if int(d.ph) >= 6:
+			return not same and my and ph >= 6
+		return my and ph >= 6 or not same and not w.begins_with("your"))

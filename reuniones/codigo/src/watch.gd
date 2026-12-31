@@ -21,7 +21,7 @@ var strikers := {}         # atacante -> a quién, hasta que se cuente su daño
 var fired := {}           # triggers de "una vez por turno" ya vistos
 
 const ANYONE := ["hurt", "remove", "discard", "mill"]
-const NUM := {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twenty": 20}
+const NUM := {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "thirteen": 13, "twenty": 20}
 const COLORS := {"white": "W", "blue": "U", "black": "B", "red": "R", "green": "G"}
 ## Palabras clave que son triggers aunque la carta no lo escriba.
 const KEYWORDS := {
@@ -108,6 +108,8 @@ func text_of(p: Dictionary) -> String:
 
 func triggers(c: Dictionary) -> Array:
 	if c.get("fd", false) or c.get("s", "") == "" and not c.has("x"):
+		return []
+	if Aura.blank(c):
 		return []
 	if c.has("gp") and not c.has("_gp"):
 		return triggers(c.merged({"_gp": true})) + parse(str(c.gp), str(c.n)).map(func(q): return q.merged({"i": 200 + q.i}, true))
@@ -312,7 +314,7 @@ static func condition(c: String, raw: String) -> Array:
 	if c.contains("second card each turn"):
 		return [{"e": "draw2", "who": "me" if c.begins_with("you") else ("opp" if c.contains("opponent") else "any")}]
 	if RegEx.create_from_string("^(you|an opponent|a player) plays? a land").search(c):
-		return [{"e": "land", "who": "me" if c.begins_with("you") else ("opp" if c.contains("opponent") else "any")}]
+		return [{"e": "land", "again": c.contains("another"), "who": "me" if c.begins_with("you") else ("opp" if c.contains("opponent") else "any")}]
 	if c.contains("when you cast ~") or c.contains("you cast this spell") or c == "you cast ~":
 		return [{"e": "cast", "selfcast": true, "who": "me"}]
 	if c.begins_with("you create"):
@@ -452,7 +454,10 @@ func _count(noun: String, who := "") -> int:
 func _holds(t: String) -> bool:
 	if t == "":
 		return true
+	var keep := Rules.cur
+	Rules.cur = ""
 	var r = known(t.substr(3, maxi(0, t.find(",") - 3)))
+	Rules.cur = keep
 	return r if r != null else true
 
 ## Verdadero o falso si se puede saber mirando la mesa; null si no.
@@ -460,6 +465,8 @@ var nth := 1   # qué vez resuelve este turno la habilidad que se está haciendo
 func known(c: String) -> Variant:
 	if c.contains("in the command zone or on the battlefield"):
 		return true
+	if Rules.cur != "" and Combat.rx("^you cast (?:it|~|this)").search(c) and not Game.find(Rules.cur).is_empty():
+		return Game.find(Rules.cur)[2].get("cst", false)
 	if Rules.cur != "" and Combat.rx("(?:~|it|this spell|this creature|this permanent) was kicked").search(c):
 		return Rules.flag(Rules.cur) in ["kicker", "multikicker"]
 	if Combat.rx("(?:~|it|this spell)(?:'s)? was (?:bargained|overloaded)|gift was promised").search(c) and Rules.flag(Rules.cur) == "":

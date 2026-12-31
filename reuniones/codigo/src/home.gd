@@ -2,9 +2,6 @@ extends Control
 ## Portada: secciones arriba y mosaico de casillas grandes con el arte de tus mazos.
 
 const TABS := ["Jugar", "Mazos", "Tu mesa", "Ajustes", "Ayuda"]
-const NEWS := [
-	["1.7.4", ["Crear, explorar y añadir mazo ya no parecen mazos tuyos"]],
-	["1.7.3", ["El estilo del menú se ve de fondo en toda la portada", "La casilla de Tu mesa enseña tu tapete y tu reverso"]]]
 static var tab := 0
 var main: Control
 var arts: Array = []      # ilustraciones de los comandantes, la del último mazo primero
@@ -307,20 +304,37 @@ func _help() -> void:
 		var l := UI.label("Ya lo tienes en el portapapeles: pégalo donde quieras. Son las últimas partidas, con nombres de cartas y nada más.", 18)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(l)), 0, 4, 4, 2)
-	for i in NEWS.size():
-		var c := Cell.new(Lang.x("Novedades de la %s") % NEWS[i][0], "", "", Callable())
-		_put(c, 4, i * 3, 8, 3)
-		var v := VBoxContainer.new()
-		v.set_anchors_preset(PRESET_TOP_WIDE)
-		v.offset_left = 22
-		v.offset_right = -22
-		v.offset_top = 60
-		v.add_theme_constant_override("separation", 5)
-		c.add_child(v)
-		for t in NEWS[i][1]:
-			var x := UI.label(t, 19, UI.TEXT)
+	var c := Cell.new("Novedades", "", "", Callable())
+	_put(c, 4, 0, 8, 6)
+	var sc := ScrollContainer.new()
+	sc.set_anchors_preset(PRESET_FULL_RECT)
+	sc.offset_left = 22
+	sc.offset_right = -10
+	sc.offset_top = 58
+	sc.offset_bottom = -14
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	c.add_child(sc)
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 4)
+	sc.add_child(v)
+	for n in News.LIST:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 12)
+		v.add_child(h)
+		var a := UI.label(n[0], 24, UI.LIGHT, UI.display)
+		a.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		h.add_child(a)
+		var d := UI.label(n[1], 15, UI.SOFT)
+		d.size_flags_vertical = SIZE_SHRINK_END
+		h.add_child(d)
+		for t in n[2]:
+			var x := UI.label(t, 18, UI.TEXT)
 			x.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			v.add_child(x)
+		var gap := Control.new()
+		gap.custom_minimum_size.y = 12
+		v.add_child(gap)
 
 # ---------------------------------------------------------------- una casilla
 

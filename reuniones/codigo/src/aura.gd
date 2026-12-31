@@ -32,9 +32,14 @@ static func parse(t: String) -> Array:
 			continue
 		for s in line.split("."):
 			s = s.strip_edges()
+			var co := Combat.rx("(?:^as long as (you (?:have \\d+ or (?:more|less) life|control [a-z ]+)), | as long as (you (?:have \\d+ or (?:more|less) life|control [a-z ]+))$)").search(s)
+			if co:
+				s = s.replace(co.get_string(0), "").strip_edges()
 			if s.contains("until") or s.contains("as long as") and not s.begins_with("as long as it's your turn") or s.contains("if ") or s.contains("attacking") or s.contains("during") and not s.begins_with("during your turn, "):
 				continue
 			var e := {"p": 0, "t": 0, "kw": [], "other": false, "need": []}
+			if co:
+				e["if"] = co.get_string(1) + co.get_string(2)
 			# cantidades que cambian: "por cada...", "donde X es..."
 			var each := Combat.rx(" for each ([^.]+)$").search(s)
 			if each:
@@ -44,8 +49,8 @@ static func parse(t: String) -> Array:
 			if each:
 				e["each"] = each.get_string(1)
 				s = s.replace(each.get_string(0), "").replace("+x/+x", "+1/+1").replace("+x/+0", "+1/+0").replace("+0/+x", "+0/+1").replace("-x/-x", "-1/-1").replace("-x/-0", "-1/-0")
-			var alone := Combat.rx("^~ (gets? [+-]\\d+/[+-]\\d+.*)$").search(s)
-			if alone and not e.has("each") and not e.has("when"):
+			var alone := Combat.rx("^~ (gets? [+-]\\d+/[+-]\\d+.*|has [a-z].*)$").search(s)
+			if alone and not e.has("each") and not e.has("when") and not co:
 				continue
 			var rest := ""
 			for turn in ["during your turn, ", "as long as it's your turn, "]:
@@ -59,6 +64,14 @@ static func parse(t: String) -> Array:
 					e.need.append("nontoken")
 				for x in KW:
 					if Combat.rx("with [a-z, ]*" + x[0]).search(s):
+						e.kw.append(x[0])
+				out.append(e)
+				continue
+			var tr := Combat.rx("^enchanted (?:creature|permanent) .*with base power and toughness (\\d+)/(\\d+)").search(s)
+			if tr:
+				e.merge({"who": "host", "as": "creature", "bp": int(tr.get_string(1)), "bt": int(tr.get_string(2)), "blank": s.contains("loses all")}, true)
+				for x in KW:
+					if Combat.rx("has [a-z, ]*" + x[0]).search(s):
 						e.kw.append(x[0])
 				out.append(e)
 				continue
@@ -76,6 +89,8 @@ static func parse(t: String) -> Array:
 				var pre := m.get_string(1)
 				var noun := m.get_string(2)
 				var side := m.get_string(3)
+				if noun.begins_with("creatures you control of the chosen type"):
+					noun = "creatures"
 				if side == "" and not pre.begins_with("all") and not pre.contains("other") and noun != "creatures" or noun == "":
 					continue
 				e.other = pre.contains("other")
@@ -139,7 +154,7 @@ static func all() -> Array:
 ## El texto con "~" donde se nombra a sí misma.
 static func _named(c: Dictionary) -> String:
 	var t := Combat.text(c)
-	if not t.contains("gets +") and not t.contains("gets -"):
+	if not t.contains("gets +") and not t.contains("gets -") and not t.contains("as long as"):
 		return t
 	var n := str(c.get("n", "")).split(" // ")[0].to_lower()
 	t = t.replace(n, "~")
@@ -158,6 +173,8 @@ const WHAT := {"land": "land", "artifact": "artifact", "enchantment": "enchantme
 static func _reach(x: Array, c: Dictionary, p: String) -> bool:
 	var e: Dictionary = x[2]
 	if e.get("when", "") == "mine" and Game.table.active != x[0]:
+		return false
+	if e.has("if") and not _if(e["if"], x[0]):
 		return false
 	if e.who == "self":
 		return x[1].u == c.u
@@ -228,6 +245,23 @@ static func becomes(c: Dictionary, p := "") -> Dictionary:
 				o["p"] = mv if e.get("mv", false) else int(e.get("bp", 1))
 				o["t"] = mv if e.get("mv", false) else int(e.get("bt", 1))
 	return o
+
+## ¿Un aura le ha quitado sus habilidades?
+static func blank(c: Dictionary) -> bool:
+	if not c.has("u"):
+		return false
+	return all().any(func(x): return x[2].get("blank", false) and x[1].get("a", "") == c.u)
+
+## Condiciones de "mientras...", mirando la mesa de quien tiene la carta.
+static func _if(t: String, p: String) -> bool:
+	var s := Game.state(p)
+	var m := Combat.rx("^you have (\\d+) or (more|less) life").search(t)
+	if m:
+		return int(s.life) >= int(m.get_string(1)) if m.get_string(2) == "more" else int(s.life) <= int(m.get_string(1))
+	m = Combat.rx("^you control (an?|two|three|four|five|six|seven) (?:or more )?([a-z ]+)$").search(t)
+	if m:
+		return s.zones.bf.filter(func(c): return More.fits(c, More.one(m.get_string(2).trim_prefix("other ")), "")).size() >= int(Watch.NUM[m.get_string(1)])
+	return false
 
 static func bonus(c: Dictionary, p := "") -> Vector2i:
 	var v := Vector2i.ZERO

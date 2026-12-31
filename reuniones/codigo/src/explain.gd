@@ -89,6 +89,8 @@ const WORDS := {
 	"sacrifice": ["Sacrificar", "Lo mandas tú al cementerio. No es destruir: indestructible no lo evita.", "Put your own permanent into the graveyard; indestructible doesn't stop it."],
 	"dredge": ["Dragar", "En vez de robar, mueles ese número y la devuelves del cementerio a la mano.", "Instead of drawing, mill and return it to hand."],
 	"rebound": ["Rebote", "Si la lanzas desde la mano, la vuelves a lanzar gratis en tu próximo mantenimiento.", "Cast it again free next upkeep."],
+	"shadow": ["Sombra", "Solo bloquea y la bloquean criaturas con sombra.", "Can only block or be blocked by creatures with shadow."],
+	"riot": ["Riot", "Al entrar eliges: contador +1/+1 o prisa.", "Enters with your choice of a +1/+1 counter or haste."],
 	"skulk": ["Escabullirse", "No la pueden bloquear criaturas de más fuerza que ella.", "Can't be blocked by creatures with greater power."],
 	"firebending": ["Fuego control", "Al atacar da ese maná rojo, que dura hasta el final del combate.", "Adds that much {R} when it attacks."],
 	"ninjutsu": ["Ninjutsu", "Pagas y devuelves a la mano una atacante sin bloquear: esta entra atacando en su lugar.", "Swap it in for an unblocked attacker."],
@@ -262,6 +264,16 @@ static func _kws(t: String) -> String:
 ## Un paso del efecto en una frase.
 static func step(s: Dictionary, p: Dictionary, c: Dictionary) -> String:
 	var raw: String = str(p.eff).substr(s.a, s.b - s.a).strip_edges()
+	if s.k == "spec":
+		for q in Resolver.SPEC:
+			if q[0] == s.m[1]:
+				return q[2] if es() else "the game handles this part"
+	if s.k == "dly":
+		var d: Array = Resolver.delays[int(s.m[1])]
+		if not es():
+			return "at the beginning of %s: %s" % [d[0], d[1]]
+		var pay := Combat.rx("^pay (.+?)\\. if").search(d[1])
+		return {"the next end step": "al empezar el próximo paso final", "your next end step": "al empezar tu próximo paso final", "end of combat": "al acabar el combate"}.get(d[0], "en el próximo mantenimiento" if d[0].contains("upkeep") else "en la próxima fase principal") + ": " + ("pagas %s o pierdes la partida" % pay.get_string(1).to_upper() if pay else "; ".join(_steps(d[1], c)).to_lower().trim_suffix("."))
 	if not es():
 		return raw.left(1).to_upper() + raw.substr(1)
 	var m: PackedStringArray = s.m
@@ -378,6 +390,8 @@ static func step(s: Dictionary, p: Dictionary, c: Dictionary) -> String:
 		"mark": return "eliges " + a(g.call(1)).replace(" que elijas", "")
 		"self": return "esta carta " + ("se exilia" if raw.begins_with("exile") else "vuelve a la biblioteca")
 		"later": return "más adelante: " + raw
+		"watcht": return told(raw)
+		"millx": return who(g.call(1)) + " muele tantas cartas como: " + amount(g.call(2), c)
 		"note": return told(raw)
 		"other": return who(g.call(1)).replace("tú", "su dueño") + ("" if not g.call(1).begins_with("you and") else " y tú") + ", con sus cartas: " + "; ".join(_steps(g.call(2), c)).to_lower().trim_suffix(".") if s.k == "other" else ""
 		"phaseout": return a(g.call(1)) + " sale de fase: es como si no existiera hasta el próximo turno de su dueño"
@@ -592,10 +606,18 @@ static func card(c: Dictionary) -> Array:
 			o.append([head, [_t("Habilidad de maná: no usa la pila y nadie puede responder.", "Mana ability: it doesn't use the stack.")], "si", ""])
 			continue
 		var low := Resolver._lines(c)
-		var st := _static(low[i] if low.size() == en.size() else line.to_lower(), c)
+		var st := _static(_tilde(line, c), c)
 		if st.size() > 0:
 			o.append([head, [st[0]], st[1], ""])
 	return o
+
+static func _tilde(l: String, c: Dictionary) -> String:
+	l = l.to_lower()
+	var n := str(c.get("n", "~~")).split(" // ")[0].to_lower()
+	l = l.replace(n, "~")
+	if n.contains(","):
+		l = l.replace(n.get_slice(",", 0), "~")
+	return Combat.rx("\\bthis (?:creature|artifact|enchantment|land|permanent|aura|saga|equipment|vehicle)\\b").sub(l, "~", true)
 
 static func _mana(w: Dictionary) -> String:
 	var g: Array = w.get.map(func(k): return _t("uno de cualquier color", "any color") if k.trim_suffix("p").length() >= 5 else " / ".join(Array(k.trim_suffix("p").split("")).map(func(x): return "{" + x + "}")))
@@ -657,7 +679,7 @@ static func _steps(eff: String, c: Dictionary) -> Array:
 	return o
 
 ## Pasos que el juego solo anuncia en el chat: los hace la gente.
-const TOLD := ["note"]
+const TOLD := ["note", "watcht"]
 
 static func _state(eff: String) -> String:
 	if eff.contains("•"):
@@ -694,7 +716,7 @@ static func _static(l: String, c: Dictionary) -> Array:
 	for q in [["enters(?: the battlefield)? tapped", "Entra girada (o según la condición que diga).", "Enters tapped, or as its condition says.", "si"], ["enters(?: the battlefield)? with .* counters? on it", "Entra ya con esos contadores.", "Enters with those counters.", "si"],
 		["choose a creature type", "Al entrar eliges un tipo de criatura; el juego te lo pregunta.", "Choose a creature type as it enters; the game asks you.", "si"],
 		["costs? .* less to cast", "Rebaja el coste. El juego ya lo descuenta al pagar.", "Reduces the cost; the game applies it when paying.", "si"], ["additional lands?", "Puedes jugar más tierras de lo normal en tu turno.", "You may play extra lands.", "si"],
-		["triggers an additional time", "Esos triggers saltan dos veces en vez de una.", "Those triggers happen twice.", "si"], ["twice that many .*tokens|creates? twice that many", "Cuando se crean fichas, se crean el doble.", "Creates twice as many tokens.", "si"], ["twice that many .*counters|that many plus one", "Cuando se ponen contadores, se ponen más.", "Puts extra counters.", "si"],
+		["attacks each combat if able", "Tiene que atacar en cada combate si puede. Acuérdate tú.", "Must attack each combat; remember it.", "parte"], ["skip your draw step", "No robas en tu paso de robar. En automático lo tiene en cuenta el juego.", "You skip your draw step.", "si"], ["would enter, (?:you may )?(?:discard|sacrifice) .* instead", "Al entrar, el juego te pide eso; si no, va al cementerio.", "The game asks for it as it enters.", "si"], ["you may begin the game with", "Si la tienes en la mano inicial, el juego te pregunta si empiezas con ella en la mesa.", "The game asks when you keep your hand.", "si"], ["enters, choose a color", "Al entrar eliges un color; el juego te lo pregunta.", "Choose a colour as it enters.", "si"], ["triggers an additional time", "Esos triggers saltan dos veces en vez de una.", "Those triggers happen twice.", "si"], ["twice that many .*tokens|creates? twice that many", "Cuando se crean fichas, se crean el doble.", "Creates twice as many tokens.", "si"], ["twice that many .*counters|that many plus one", "Cuando se ponen contadores, se ponen más.", "Puts extra counters.", "si"],
 		["creatures can't attack you.* unless their controller pays", "Quien te ataque paga eso por cada criatura. El juego lo cobra.", "Attackers must pay; the game charges it.", "si"], ["doesn't untap during (?:your|its controller's) untap step", "No se endereza sola al empezar tu turno. El juego la deja girada.", "It stays tapped; the game handles it.", "si"], ["during each other player's untap step", "Se endereza también en el turno de los demás. Lo hace el juego.", "The game untaps them on other players' turns.", "si"],
 		["can't cast (?:more than one|spells|noncreature|creature|artifact|instant)|can cast spells only any time they could", "Mientras esté en la mesa limita lo que se puede lanzar. El juego avisa a quien lo intente.", "Limits casting; the game warns whoever tries.", "si"], ["enters?(?: the battlefield)? as a copy of", "Al entrar eliges de cuál es copia, y hace lo que haría esa.", "Choose what it copies as it enters.", "si"], ["(?:your opponents control|opponents control) enter(?: the battlefield)? tapped", "Lo de tus rivales entra girado. Lo hace el juego.", "The game taps them.", "si"],
 		["tapped for mana, its controller adds|whenever (?:you|a player) taps? an? .* for mana", "Da maná de más al girar eso. El juego ya lo suma.", "Adds extra mana; the game counts it.", "si"], ["becomes tapped, it deals", "Al girarla pierdes esa vida. Lo hace el juego.", "You lose that life when tapping it.", "si"], ["power and toughness are each equal|power is equal to|toughness is equal to", "Su fuerza y resistencia cambian solas. El juego las calcula.", "The game works out its size.", "si"],

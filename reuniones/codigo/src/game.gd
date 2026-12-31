@@ -266,6 +266,25 @@ func obey(e: Dictionary) -> void:
 			var f := str(e.f)
 			if f in ["ub", "nb"]:
 				edit(mine.call(e.u), func(c): c[f] = key, "este turno %s no puede " + ("bloquear." if f == "nb" else "ser bloqueada."))
+		"warp":
+			var l: Array = mine.call(e.u)
+			if l.size() > 0:
+				move(l, "lib")
+				shuffle_library()
+				var c: Dictionary = me.zones.lib[0] if me.zones.lib.size() > 0 else {}
+				if not c.is_empty():
+					say("enseña %s." % tag(c))
+					if not Combat.rx("Instant|Sorcery").search(str(Cards.db.get(c.s, {}).get("type", "")).split(" // ")[0]):
+						move([c.u], "bf", {"put": true})
+		"gytop", "gybot":
+			var u: Array = me.zones.gy.map(func(c): return c.u) if e.act == "gybot" else e.u.filter(func(x): return not find(x).is_empty() and find(x)[0] == "gy")
+			if u.size() > 0:
+				move(u, "lib")
+				if e.act == "gybot":
+					var low: Array = me.zones.lib.filter(func(c): return u.has(c.u))
+					low.shuffle()
+					me.zones.lib = me.zones.lib.filter(func(c): return not u.has(c.u)) + low
+					_commit()
 		"poison":
 			stat("poison", int(e.n))
 		"show":
@@ -304,6 +323,9 @@ func obey(e: Dictionary) -> void:
 			for u in mine.call(e.u):
 				give(u, e.who)
 		"life":
+			if e.get("dmg", false) and int(e.n) < 0 and Rules.safe(self):
+				say("no recibe daño.")
+				return
 			set_life(int(me.life) + int(e.n))
 		"cmd":
 			commander_damage(str(e.u), int(e.n))
@@ -915,7 +937,7 @@ func _deal() -> void:
 		"zones": {"lib": [], "hand": [], "bf": [], "gy": [], "ex": [], "cmd": []}}, true)
 	me.merge(keep, true)
 	me["cmds"] = []
-	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "easy", "xt", "xc", "ph", "ring", "nomax", "ban", "sure", "cs"]:
+	for k in ["pool", "owe", "ld", "unt", "cc", "stack", "hold", "pass", "easy", "xt", "xc", "ph", "dly", "safe", "ring", "nomax", "ban", "sure", "cs"]:
 		me.erase(k)
 	for c in deck.cards:
 		for i in int(c.q):
@@ -1172,6 +1194,11 @@ func _enter(k: Dictionary, src: String, slow: Array, asks: Array) -> void:
 	var cp := Combat.rx("you may have (?:~|this [a-z]+|[^.\\n]{1,40}?) enter(?: the battlefield)? as a copy of (?:any|an?|another) ([^.,\\n]*?)(?: on the battlefield)?(?: with mana value [^.,]*)?(?=[.,]|$)").search(Combat.text(k))
 	if cp:
 		asks.append([k.u, {"copy": cp.get_string(1)}])
+	var ins := Combat.rx("if (?:~|this [a-z]+|[^.,\\n]{1,40}) would enter, (?:you may )?(discard|sacrifice) (an?|two) ([a-z ]*?)(?: cards?)? instead").search(Combat.text(k))
+	if ins:
+		asks.append([k.u, {"instead": [ins.get_string(1), 2 if ins.get_string(2) == "two" else 1, ins.get_string(3).strip_edges()]}])
+	if Combat.rx("enters, choose a color(?!,)").search(Combat.text(k)):
+		asks.append([k.u, {"color": true}])
 	if Combat.text(k).contains("choose a creature type") and default_row(k) != 2:
 		asks.append([k.u, {"type": true}])
 	if src == "lib" and now() - seek_at < 90 and Combat.rx("onto the battlefield tapped").search(seek):
@@ -1247,6 +1274,10 @@ func move(uids: Array, zone: String, o := {}) -> void:
 				k["f"] = c.f
 			k["r"] = o.get("row", default_row(k))
 			k.t = o.get("tapped", false)
+			if o.get("cast", false):
+				k["cst"] = true
+			else:
+				k.erase("cst")
 			if o.has("with"):
 				k.merge(o.with, true)
 			if src != "bf":

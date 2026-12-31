@@ -4,7 +4,7 @@ extends Node
 ## cumple en orden. Donde hay que elegir, pregunta. Lo que no entiende, lo enseña.
 
 const KINDS := {"charge": "carga", "loyalty": "lealtad", "time": "tiempo", "shield": "escudo", "stun": "aturdimiento", "oil": "aceite", "lore": "saber", "faith": "fe", "egg": "huevo", "page": "página"}
-const N := "(an?|one|two|three|four|five|six|seven|eight|nine|ten|\\d+|x|that many|that much|a number of|any number of)"
+const N := "(an?|one|two|three|four|five|six|seven|eight|nine|ten|thirteen|twenty|\\d+|x|that many|that much|a number of|any number of)"
 
 var t: Control
 var src := {}
@@ -151,6 +151,48 @@ func pay(c: Dictionary, a: Dictionary) -> bool:
 			t.show_toast("Falta esto, hazlo tú: %s" % p)
 	return true
 
+## Textos largos que se tratan enteros: [clave, patrón, explicación, en inglés]
+const SPEC := [
+	["warp", "the owner of target permanent shuffles it into their library, then reveals the top card of their library\\. if it's a permanent card, they put it onto the battlefield", "su dueño baraja el permanente que elijas y enseña la carta de arriba; si es un permanente, entra en la mesa"],
+	["safe", "(?:until your next turn, |until end of turn, )?your life total can't change,?(?: and you gain protection from everything)?|(?:until your next turn, )?you gain protection from everything(?: until your next turn)?", "hasta tu próximo turno no te hacen daño"],
+	["sylvan", "you may draw two additional cards\\. if you do, choose two cards in your hand drawn this turn\\. for each of those cards, pay 4 life or put the card on top of your library", "si quieres, robas dos más; luego eliges dos y por cada una pagas 4 vidas o la devuelves arriba"],
+	["animate", "(?:if it's on the battlefield, )?it (?:loses|becomes)[^.]*(?:\\.[\"”]?)? ?(?:return enchanted creature card to the battlefield under your control|put target creature card from a graveyard onto the battlefield under your control) and attach ~ to it(?:\\. when ~ leaves the battlefield, that creature's controller sacrifices it)?", "pones en tu mesa una criatura de cualquier cementerio y se anexa a ella; si esta carta se va, la sacrificas"],
+	["consult", "choose a card name\\. exile the top six cards of your library, then reveal cards from the top of your library until you reveal a card with the chosen name\\. put that card into your hand and exile all other cards revealed this way", "dices un nombre, exilias seis y sigues exiliando hasta que salga; esa va a tu mano"],
+	["living", "each player exiles all creature cards from their graveyard, then sacrifices all creatures they control, then puts all cards they exiled this way onto the battlefield", "cada jugador cambia sus criaturas de la mesa por las de su cementerio"],
+	["selflib", "shuffle ~ into its owner's library", "esta carta se baraja en tu biblioteca"],
+	["marked", "(?:return|put) the chosen cards (?:to|onto) the battlefield(?: tapped)?", "las elegidas entran en la mesa"],
+	["gytop", "put target card from a graveyard on top of its owner's library", "pones una carta de cualquier cementerio encima de la biblioteca de su dueño"],
+	["gybot", "(?:up to one )?target player puts all the cards from their graveyard on the bottom of their library(?: in a random order)?", "el jugador que elijas devuelve su cementerio al fondo de su biblioteca"],
+	["exlast", "exile that card from your graveyard", "esa carta se exilia"]]
+const WHEN := "the next end step|your next end step|the next turn's upkeep|the next upkeep|your next upkeep|your next (?:first |precombat )?main phase|the next main phase"
+static var delays: Array = []   # [cuándo, efecto]
+
+static func _delay(when: String, eff: String) -> String:
+	var d := [when.strip_edges(), eff.strip_edges().trim_suffix(".")]
+	var i := delays.find(d)
+	if i < 0:
+		delays.append(d)
+		i = delays.size() - 1
+	return "@later%d" % i
+
+static func _special(eff: String) -> String:
+	for s in SPEC:
+		eff = Combat.rx(s[1]).sub(eff, "@" + s[0], true)
+	for z in 4:
+		var m := Combat.rx("(^|[.,] |then |and )at the beginning of (" + WHEN + "), ([^.]+(?:\\. if you don't, you lose the game)?)").search(eff)
+		if m and not (m.get_string(3).contains("to the battlefield") and eff.contains("exile")):
+			eff = eff.substr(0, m.get_start()) + m.get_string(1) + _delay(m.get_string(2), m.get_string(3)) + eff.substr(m.get_end())
+			continue
+		m = Combat.rx("(?:you )?(?:may )?draws? (?:up to )?(\\w+) cards? at the beginning of (" + WHEN + ")").search(eff)
+		if m:
+			eff = eff.substr(0, m.get_start()) + _delay(m.get_string(2), "draw %s cards" % m.get_string(1)) + eff.substr(m.get_end())
+			continue
+		m = Combat.rx("((?:exile|sacrifice|destroy|return) (?:it|them|that token|those tokens|the tokens?|that creature|those creatures|~)(?: to its owner's hand)?) at (?:the beginning of )?(" + WHEN + "|end of combat)").search(eff)
+		if m == null:
+			break
+		eff = eff.substr(0, m.get_start()) + _delay(m.get_string(2), m.get_string(1)) + eff.substr(m.get_end())
+	return eff
+
 func _init(table: Control) -> void:
 	t = table
 
@@ -161,6 +203,7 @@ static func plan(eff: String) -> Dictionary:
 	eff = Combat.rx("\\([^)]*\\)").sub(eff, "", true).strip_edges()
 	eff = eff.replace("\n", " ").replace("’", "'").replace("this turn's", "this turn").replace("shuffle and put the card on top", "shuffle and put that card on top")
 	eff = Combat.rx("\\.? ?activate (?:~ )?only (?:as an instant|during your turn|as a sorcery|once each turn)[^.]*\\.?").sub(eff, ".")
+	eff = _special(eff)
 	var whole := eff
 	# "esto si aquello" se lee como "si aquello, esto"
 	eff = Combat.rx("(^|\\. )((?!activate|this ability|~ costs|do this)[^.]*?[a-z]) if ((?:you (?!do\\b|don't|cast|would|can't|win)|an opponent |a creature |a player |it (?:was|had|is) |that creature (?:was|had) |this is the )[^.,]+)(?=\\.|$)").sub(eff, "$1if $3, $2", true)
@@ -198,6 +241,7 @@ static func plan(eff: String) -> Dictionary:
 	eff = Combat.rx("\\b(on|sacrifice|return|untap|tap) (him|her)\\b").sub(eff, "$1 ~", true).replace(" and lose ", " and you lose ").replace("they lose ", "that player loses ").replace("they discard ", "that player discards ")
 	var all: Array = []
 	for r in [
+		["dly", "@later(\\d+)"], ["spec", "@([a-z]+)"],
 		["cost", "(?:you may )?pay (\\{[^ .,]*\\}|\\d+ life|x life)"],
 		["own", "return (an?|two) ([a-z ]*?)(?: you control)? to (?:its|their) owner's hand"],
 		["connive", "(?:~|it|that creature|target creature you control) connives?"],
@@ -767,10 +811,10 @@ func _do(k: String, m: PackedStringArray) -> void:
 				else:
 					_hit(await cards("¿A cuál? (%d de daño)" % n, l), n)
 				if q != "":
-					_send(q, {"act": "life", "n": -n})
+					_send(q, {"act": "life", "n": -n, "dmg": true})
 			else:
 				for q in await _who(w):
-					_send(q, {"act": "life", "n": -n})
+					_send(q, {"act": "life", "n": -n, "dmg": true})
 		"scry", "surveil":
 			var n: int = await _amount(m[1])
 			var had: Array = t.get_children()
@@ -1380,7 +1424,8 @@ func _more(k: String, m: PackedStringArray) -> bool:
 				await cards("¿Cuál?", l, _many(m[1]))
 			else:
 				await _one(m[1], "¿Cuál?", _many(m[1]))
-		"later":
+			marked = last.duplicate()
+		"later", "watcht":
 			if fresh.size() > 0:
 				Game.edit(fresh, func(c): c["note"] = Lang.x("Hasta el final"))
 			t.show_toast("Al empezar el próximo paso final: %s" % m[0])
@@ -1526,6 +1571,14 @@ func _token(what: String, n: int) -> void:
 
 func _rule(k: String, m: PackedStringArray) -> bool:
 	match k:
+		"dly":
+			_wait_for(delays[int(m[1])])
+		"spec":
+			await _spec(m[1])
+		"millx":
+			var n := await _worth(m[2], "¿Cuántas cartas? %s" % m[2])
+			for q in await _who(m[1]):
+				_send(q, {"act": "mill", "n": n})
 		"other":
 			var to: Array = []
 			match m[1]:
@@ -1647,3 +1700,115 @@ func _ring() -> void:
 				c["gp"] = "\n".join(RING.slice(0, n)))
 	Game.say("es tentado por el Anillo (%d de 4)." % n)
 	Watch.happened(Game.pid, {"e": "ring"})
+
+## Se hará solo cuando llegue ese momento. Recuerda a qué cartas se refería.
+func _wait_for(d: Array) -> void:
+	var u: Array = fresh.map(func(x): return [Game.pid, x]) if fresh.size() > 0 else last.map(func(x): return [x[0], x[1].u])
+	if d[1].begins_with("draw") or d[1].begins_with("pay"):
+		u = []
+	Game.set_me({"dly": Game.me.get("dly", []) + [{"w": d[0], "eff": d[1], "u": u, "src": {"s": src.get("s", ""), "n": src.get("n", ""), "u": src.get("u", "")}, "key": Game._turn_key(), "ph": int(Game.table.phase)}]})
+	t.show_toast("Se hará solo más adelante")
+
+var marked: Array = []
+
+func _spec(k: String) -> void:
+	match k:
+		"warp":
+			var l := await _one("target permanent", "¿Qué se baraja?")
+			for x in l:
+				_send(x[0], {"act": "warp", "u": [x[1].u]})
+		"safe":
+			Game.set_me({"safe": Game.table.turn})
+			Game.say("%s: hasta su próximo turno no recibe daño." % Game.tag(src))
+		"sylvan":
+			if await _pick_one("¿Robas dos más?", [Lang.x("Robar dos")], true, "No") == "":
+				return
+			Game.draw_cards(2)
+			var l := await cards("Elige dos de las que has robado este turno", Game.me.zones.hand.map(func(c): return [Game.pid, c]), 2)
+			for x in l:
+				if int(Game.me.life) > 4 and await _ask_one("%s: ¿qué haces?" % Cards.display_name(x[1].s, x[1].n), [Lang.x("Pagar 4 vidas")], true, "Devolverla arriba") != "":
+					Game.set_life(int(Game.me.life) - 4)
+				else:
+					Game.move([x[1].u], "lib", {"quiet": true})
+		"animate":
+			var l: Array = []
+			for p in Game.players():
+				for c in Game.state(p).get("zones", {}).get("gy", []):
+					if Game.is_creature(c):
+						l.append([p, c])
+			var got := await cards("¿Qué criatura vuelve?", l)
+			if got.is_empty():
+				return
+			var u: String = got[0][1].u
+			if got[0][0] != Game.pid:
+				_send(got[0][0], {"act": "takegy", "u": [u], "who": Game.pid})
+				for i in 100:
+					if not Game.find(u).is_empty():
+						break
+					await get_tree().create_timer(0.1).timeout
+			if Game.find(u).is_empty():
+				t.show_toast("Cuando te la den, ponla en la mesa y anéxale el aura")
+				return
+			if Game.find(u)[0] != "bf":
+				Game.move([u], "bf", {"put": true})
+			if _me().size() > 0:
+				Game.attach([src.u], u)
+				Game.edit([u], func(c): c["bind"] = src.u)
+		"consult":
+			var name := await _word("¿Qué carta nombras? (en inglés o como la ves)")
+			if name == "":
+				return
+			Game.top_to(6, "ex")
+			var lib: Array = Game.me.zones.lib
+			var at := -1
+			for i in lib.size():
+				if name in [str(lib[i].n).to_lower(), Cards.display_name(lib[i].s, lib[i].n).to_lower()]:
+					at = i
+					break
+			if at < 0:
+				Game.top_to(lib.size(), "ex")
+				t.show_toast("No quedaba ninguna: se exilia toda la biblioteca")
+				return
+			var hit: String = lib[at].u
+			if at > 0:
+				Game.top_to(at, "ex")
+			Game.move([hit], "hand")
+		"living":
+			for p in Game.players():
+				_send(p, {"act": "livingdeath"})
+		"selflib":
+			if not Game.find(str(src.get("u", ""))).is_empty():
+				Game.move([src.u], "lib", {"quiet": true})
+				Game.shuffle_library()
+		"marked":
+			var u: Array = marked.map(func(x): return x[1].u).filter(func(x): return not Game.find(x).is_empty() and Game.find(x)[0] == "gy")
+			if u.size() > 0:
+				Game.move(u, "bf", {"put": true, "tapped": true})
+		"gytop":
+			var l: Array = []
+			for p in Game.players():
+				for c in Game.state(p).get("zones", {}).get("gy", []):
+					l.append([p, c])
+			for x in await cards("¿Cuál vuelve arriba?", l):
+				_send(x[0], {"act": "gytop", "u": [x[1].u]})
+		"gybot":
+			for p in await _who("target player"):
+				_send(p, {"act": "gybot"})
+		"exlast":
+			if Game.me.zones.gy.size() > 0:
+				Game.move([Game.me.zones.gy[-1].u], "ex")
+
+func _word(title: String) -> String:
+	var v := UI.dialog(t, title, 520, false)
+	var st := {"done": false}
+	var e := LineEdit.new()
+	v.add_child(e)
+	e.grab_focus()
+	e.text_submitted.connect(func(_x): st.done = true)
+	v.add_child(UI.button("Seguir", func(): st.done = true, true))
+	while is_instance_valid(v) and v.is_inside_tree() and not st.done:
+		await get_tree().process_frame
+	var o := e.text.strip_edges().to_lower() if is_instance_valid(e) else ""
+	if is_instance_valid(v):
+		UI.close(v)
+	return o
