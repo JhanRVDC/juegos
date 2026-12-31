@@ -65,6 +65,11 @@ func _ready() -> void:
 	pool.add_theme_constant_override("separation", 4)
 	add_child(pool)
 	bar.z_index = 6
+	arrows.z_index = 4
+	arrows.mouse_filter = MOUSE_FILTER_IGNORE
+	arrows.set_anchors_preset(PRESET_FULL_RECT)
+	arrows.draw.connect(_paint_arrows)
+	add_child(arrows)
 	bar.add_theme_stylebox_override("panel", UI.box(UI.RAISED, 6, 8, 2, UI.LIGHT))
 	var v := HBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
@@ -1090,7 +1095,64 @@ func _draw_all() -> void:
 			hand[i].setup(l[i], Game.pid, "hand")
 			hand[i].place(Vector2(120 + (w - 120 - stp * (l.size() - 1) - cw) / 2.0 + i * stp, size.y - 6 - ch), Vector2(cw, ch), 0, false)
 
+const AIM := Color("ff8a5c")
+var lines: Array = []        # flechas de la pila: [caja, a qué apunta]
+var arrows := Control.new()
+
+func _named(p: String) -> String:
+	return Lang.x("Tú") if p == Game.pid else (Game.pname(p) if boards.has(p) else "")
+
+## «Valakut, de Greta», «ti», o el nombre de un jugador.
+func _target_name(u) -> String:
+	if boards.has(u):
+		return Lang.x("a ti") if u == Game.pid else Game.pname(u)
+	for p in view.get("players", []):
+		for z in ["battlefield", "graveyard", "exile"]:
+			if p.get(z, {}).has(u):
+				var nm := str(p[z][u].get("name", ""))
+				return (Lang.x("%s, tuya") % nm) if p.playerId == Game.pid else (Lang.x("%s, de %s") % [nm, Game.pname(p.playerId)])
+	if view.get("stack", {}).has(u):
+		var q: Dictionary = view.stack[u]
+		return str((q.sourceCard if q.get("sourceCard") is Dictionary else q).get("name", ""))
+	return "?"
+
+## Una flecha de cada hechizo a su objetivo, y el objetivo con borde.
+func _paint_arrows() -> void:
+	for q in lines:
+		if not is_instance_valid(q[0]) or not q[0].is_inside_tree():
+			continue
+		var from: Vector2 = q[0].global_position + Vector2(0, q[0].size.y * 0.5)
+		var to := Vector2.INF
+		for p in boards:
+			if boards[p].cards.has(q[1]):
+				var v: CardView = boards[p].cards[q[1]]
+				to = v.get_global_transform() * (v.size / 2)
+				var box := Rect2(to - (Vector2(v.size.y, v.size.x) if v.data.get("t", false) else v.size) / 2, Vector2(v.size.y, v.size.x) if v.data.get("t", false) else v.size)
+				arrows.draw_rect(box.grow(3), AIM, false, 4)
+			elif p == q[1]:
+				to = boards[p].global_position + Vector2(boards[p].info_w / 2, 88)
+				arrows.draw_arc(to, 46, 0, TAU, 40, AIM, 5, true)
+		if to == Vector2.INF:
+			for h in stack_box.get_children():
+				if str(h.get_meta("u", "")) == q[1]:
+					to = h.global_position + Vector2(0, h.size.y * 0.3)
+		if to == Vector2.INF:
+			continue
+		var mid := (from + to) / 2 + Vector2(0, -40)
+		var pts := PackedVector2Array()
+		for i in 25:
+			var k := i / 24.0
+			pts.append(from.lerp(mid, k).lerp(mid.lerp(to, k), k))
+		arrows.draw_polyline(pts, Color(0, 0, 0, 0.5), 9, true)
+		arrows.draw_polyline(pts, AIM, 5, true)
+		var dir := (pts[24] - pts[21]).normalized()
+		arrows.draw_colored_polygon(PackedVector2Array([to + dir * 4, to - dir * 20 + dir.orthogonal() * 11, to - dir * 20 - dir.orthogonal() * 11]), AIM)
+
 func _stack() -> void:
+	lines.clear()
+	# las cartas se mueven un momento: se vuelve a pintar cuando ya están en su sitio
+	for t in [0.02, 0.25]:
+		get_tree().create_timer(t).timeout.connect(arrows.queue_redraw)
 	for c in stack_box.get_children():
 		stack_box.remove_child(c)
 		c.queue_free()
@@ -1108,7 +1170,22 @@ func _stack() -> void:
 		var t := UI.label("%s\n%s" % [str(src.get("name", "")), "" if src == c else " ".join(c.get("rules", []).map(func(x): return _flat(str(x)))).left(110)], 13)
 		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		t.custom_minimum_size.x = 160
-		r.add_child(t)
+		var col := VBoxContainer.new()
+		col.add_child(t)
+		r.add_child(col)
+		var who := _named(str(c.get("controllerId", src.get("controllerId", ""))))
+		if who != "":
+			t.text = "%s: %s" % [who, t.text]
+		var to: Array = c.get("targets") if c.get("targets") is Array else []
+		if to.size() > 0:
+			var a := UI.label("→ " + ", ".join(to.map(_target_name)), 15, AIM, UI.bold)
+			a.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			a.custom_minimum_size.x = 160
+			a.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+			col.add_child(a)
+			for u in to:
+				lines.append([h, str(u)])
+		h.set_meta("u", str(c.get("id", "")))
 		if can.has(c.id):
 			h.modulate = Color(1.25, 1.2, .8)
 		stack_box.add_child(h)

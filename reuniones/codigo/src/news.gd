@@ -3,6 +3,7 @@ extends RefCounted
 ## Lo que ha cambiado en cada versión, la última primero.
 
 const LIST := [
+	["1.7.10.4", "01/01/2027", ["Betas: se ve a qué apunta cada hechizo de la pila, con su nombre, de quién es y una flecha hasta la carta"]],
 	["1.7.10.3", "31/12/2026", ["Betas: puedes pensar todo lo que quieras; antes, a los tres minutos sin tocar nada el motor te echaba"]],
 	["1.7.10.2", "31/12/2026", ["Betas: «Nada hasta mi turno» y «Pasar el turno» ya no se saltan tu primera fase principal"]],
 	["1.7.10.1", "31/12/2026", ["Betas: la partida ya no falla cuando un mazo de la IA lleva una carta que XMage no tiene"]],

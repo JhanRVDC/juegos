@@ -8,6 +8,8 @@ func _ready():
 	var by := func(k): return l.filter(func(d): return d.name.contains(k))[0]
 	var riv := [{"name": "Quique", "deck": by.call("omnath")}, {"name": "Greta", "deck": by.call("zuko")}, {"name": "Ciro", "deck": by.call("ratones")}]
 	var t0 := Time.get_ticks_msec(); print("empieza ", await main.start_engine(by.call("vampiros"), riv, 2, "Nieves"), " ", Time.get_ticks_msec() - t0, " ms"); t = main.screen
-	await w(9); await shot("w0"); print("MIRA ", t.view.get("turn"), " cola ", t.line.size(), " ", t.m.game); t.speed = 60.0
-	for i in 7: await w(6); print("  turno ", t.view.get("turn"), " cola ", t.line.size(), " ", t.view.players.map(func(p): return [p.name, p.life, p.battlefield.size()]))
-	print("FICHAS ", t.faces); print("HERIDAS ", t.wounds, " ", t.chiefs.values().map(func(c): return [c.n, c.s != ""])); await shot("w1"); t.paused = true; var a = t.view.get("turn"); await w(3); print("PAUSA ", a == t.view.get("turn")); t.leave.emit(); await w(2); print("FIN ", main.kind); get_tree().quit()
+	t.speed = 60.0; var hit := 0; var t1 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t1 < 80000 and hit < 3:
+		await w(.03)
+		if t.lines.size() > 0: t.paused = true; hit += 1; await w(.8); print("APUNTA ", t.lines.map(func(q): return [t._target_name(q[1])]), " ", t.stack_box.find_children("*", "Label", true, false).map(func(l): return l.text)); await shot("ap%d" % hit); t.lines.clear(); t.speed = 60.0; t.paused = false; await w(1.5)
+	print("FIN"); get_tree().quit()
