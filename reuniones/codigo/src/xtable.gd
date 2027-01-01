@@ -90,7 +90,7 @@ func _ready() -> void:
 	bar.add_child(v)
 	msg = RichTextLabel.new()
 	msg.bbcode_enabled = true
-	msg.fit_content = true
+	msg.fit_content = false
 	msg.scroll_active = false
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	msg.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -924,6 +924,11 @@ func _place_bar() -> void:
 		if not b.is_queued_for_deletion():
 			need += b.get_combined_minimum_size().x + 8
 	btns.size_flags_vertical = SIZE_SHRINK_CENTER
+	# la altura se calcula aquí: si la mide el texto antes de tener su ancho, la barra sale enorme
+	var wide := maxf(140, room - need - 40)
+	var tall := msg.get_theme_font("normal_font").get_multiline_string_size(msg.get_parsed_text(), HORIZONTAL_ALIGNMENT_LEFT, wide, 19).y
+	msg.custom_minimum_size = Vector2(0, minf(tall + 6, 190))
+	msg.scroll_active = tall > 190
 	bar.size = Vector2(room, 0)
 	bar.position = Vector2(650, _top - 2)
 	bar.size.x = room
@@ -1187,21 +1192,25 @@ func _choice(t: String, c: Dictionary) -> void:
 	if l.size() <= 8:
 		_list(title, l, func(k): _text(str(k)))
 		return
-	# primero los tipos de mi mazo, del que más llevo al que menos; el resto, por orden alfabético
+	# primero los tipos de mi mazo, del que más llevo al que menos; el resto, por orden alfabético.
+	# el motor marca con «(me)» y parecidos los que ya están en la mesa o en la mano
+	var clean := {}
+	for k in l:
+		clean[k] = Combat.rx(" *\\([^)]*\\)$").sub(str(l[k]), "")
 	var ks: Array = l.keys()
-	var mine: Array = ks.filter(func(k): return kinds.has(str(l[k])))
-	mine.sort_custom(func(a, b): return [-kinds[str(l[a])], str(l[a])] < [-kinds[str(l[b])], str(l[b])])
-	var rest: Array = ks.filter(func(k): return not kinds.has(str(l[k])))
-	rest.sort_custom(func(a, b): return str(l[a]).naturalnocasecmp_to(str(l[b])) < 0)
+	var mine: Array = ks.filter(func(k): return kinds.has(clean[k]))
+	mine.sort_custom(func(a, b): return [-kinds[clean[a]], clean[a]] < [-kinds[clean[b]], clean[b]])
+	var rest: Array = ks.filter(func(k): return not kinds.has(clean[k]))
+	rest.sort_custom(func(a, b): return clean[a].naturalnocasecmp_to(clean[b]) < 0)
 	var v := _open(title)
 	if mine.size() > 0:
 		v.add_child(UI.label("De tu mazo", 17, UI.LIGHT))
 		var gm := HFlowContainer.new()
 		v.add_child(gm)
-		for k in mine.slice(0, 14):
-			gm.add_child(UI.button("%s (%d)" % [_es(str(l[k])), kinds[str(l[k])]], func(): _text(str(k)), k == mine[0]))
+		for k in mine.slice(0, 20):
+			gm.add_child(UI.button("%s (%d)" % [_es(clean[k]), kinds[clean[k]]], func(): _text(str(k)), k == mine[0]))
 		v.add_child(UI.label("Todos los demás", 17, UI.LIGHT))
-		ks = mine.slice(14) + rest
+		ks = mine.slice(20) + rest
 	else:
 		ks = rest
 	var f := LineEdit.new()
