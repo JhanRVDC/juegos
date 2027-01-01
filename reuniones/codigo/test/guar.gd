@@ -2,7 +2,7 @@ extends Node
 var main
 func w(s): await get_tree().create_timer(s).timeout
 func shot(k): await RenderingServer.frame_post_draw; get_viewport().get_texture().get_image().save_png(OS.get_environment("MESA_OUT") + "/" + k + ".png")
-func st(t): return [t.view.turn, t.view.players.map(func(p): return [p.name, p.life, p.handCount, p.libraryCount, p.battlefield.size()]), t.view.get("myHand", {}).values().map(func(c): return c.name)]
+func st(t): return [t.view.turn, t.head.text, t.view.players.map(func(p): return [p.name, p.life, p.handCount, p.libraryCount, p.battlefield.size()]), t.view.get("myHand", {}).values().map(func(c): return c.name)]
 func play(t, turn, sec):
 	var t0 := Time.get_ticks_msec(); var tried := {}
 	while Time.get_ticks_msec() - t0 < sec * 1000 and int(t.view.get("turn", 0)) < turn and not t.over:
@@ -19,10 +19,10 @@ func _ready():
 	await w(1); main = get_parent(); Lang.use("es"); for s in Saves.list(): Saves.drop(s.id)
 	var l := Cards.list_decks(); var by := func(k): return l.filter(func(d): return d.name.contains(k))[0]
 	await main.start_engine(by.call("vampiros"), [{"name": "Quique", "deck": by.call("omnath")}, {"name": "Ciro", "deck": by.call("ratones")}]); var t = main.screen
-	RenderingServer.render_loop_enabled = false; await play(t, 7, 40); var was = st(t); print("ANTES ", was); print("LISTA ", Saves.list().map(func(s): return [s.turn, s.get("kept", false), s.who]))
+	RenderingServer.render_loop_enabled = false; await play(t, 7, 40); var was = st(t); print("RONDAS ", t.rounds, " SITIOS ", t.view.players.filter(func(p): return p.playerId != Game.pid).map(func(p): return [p.name, int(t.boards[p.playerId].position.x)])); print("ANTES ", was); print("LISTA ", Saves.list().map(func(s): return [s.turn, s.get("kept", false), s.who]))
 	t.save_game(); await w(3); print("PANTALLA ", main.kind, " ", Saves.list().map(func(s): return [s.turn, s.get("kept", false)])); main.home(); RenderingServer.render_loop_enabled = true; await w(1); await shot("g1"); main.saves_dialog(); await w(.5); await shot("g2")
 	await main.load_game(Saves.list()[0]); t = main.screen; 
 	for i in 40:
 		if t.view.has("turn") and t.view.turn > 1: break
 		await w(.25)
-	await w(1); print("DESPUES ", st(t)); await shot("g3"); RenderingServer.render_loop_enabled = false; await play(t, 10, 20); print("SIGUE ", st(t)[0], " avisos ", t.nudges, " LISTA ", Saves.list().map(func(s): return [s.turn, s.get("kept", false)])); t.over = false; Saves.drop(t.m.table_id); t.leave.emit(); await w(1.5); print("FIN ", Saves.list().size()); get_tree().quit()
+	await w(1); print("DESPUES ", st(t)); await shot("g3"); RenderingServer.render_loop_enabled = false; await play(t, 10, 20); print("LOGS ", Array(t.log_box.get_parsed_text().split("\n")).filter(func(x): return x.contains("Turno") or x.contains("Sigue"))); print("SIGUE ", st(t).slice(0, 2), t.rounds, " avisos ", t.nudges, " LISTA ", Saves.list().map(func(s): return [s.turn, s.get("kept", false)])); t.over = false; Saves.drop(t.m.table_id); t.leave.emit(); await w(1.5); print("FIN ", Saves.list().size()); get_tree().quit()

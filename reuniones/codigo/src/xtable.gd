@@ -268,6 +268,9 @@ func _log(d: Dictionary) -> void:
 		return
 	var who := str(d.get("username", d.get("userName", "")))
 	last_logs.append(t)
+	var tn := Combat.rx("^TURN (\\d+) for (.+?) \\(").search(t)
+	if tn:
+		t = t.replace("TURN " + tn.get_string(1), "TURN %d" % round_of(int(tn.get_string(1)), tn.get_string(2)))
 	# lo hecho a mano ya se cuenta en su línea: la del motor diría lo mismo otra vez
 	if t.begins_with("A mano: "):
 		_echo = Time.get_ticks_msec()
@@ -310,7 +313,7 @@ func _see(v) -> void:
 			Game.others[p] = all[p]
 	var st := str(v.get("step", ""))
 	Game.table = Game.table.duplicate()
-	Game.table.merge({"on": true, "turn": int(v.get("turn", 0)), "active": str(v.get("activePlayerId", "")), "order": all.keys(), "phase": 4, "gid": "motor " + m.game if m else "motor"}, true)
+	Game.table.merge({"on": true, "turn": _now_round(), "active": str(v.get("activePlayerId", "")), "order": all.keys(), "phase": 4, "gid": "motor " + m.game if m else "motor"}, true)
 	if not watching and get_parent().get("rec"):
 		get_parent().rec.all_dirty()
 	step = st
@@ -327,6 +330,54 @@ func _see(v) -> void:
 	_mark_turn()
 	_soon()
 
+# ---------------------------------------------------------------- en qué turno vamos
+
+## El motor suma uno con cada jugador. Aquí el turno solo sube cuando vuelve a quien empezó.
+var rounds := {}             # turno del motor -> [turno de la mesa, de quién]
+var first := ""              # nombre de quien empezó
+
+func round_of(n: int, who: String) -> int:
+	if n < 1 or who == "":
+		return 1
+	if rounds.has(n) and rounds[n][1] == who:
+		return rounds[n][0]
+	# si se ha vuelto atrás, lo de después ya no vale
+	for k in rounds.keys():
+		if k >= n:
+			rounds.erase(k)
+	# el motor los da en orden contrario al de juego
+	var ord: Array = view.get("players", []).map(func(p): return p.name)
+	ord.reverse()
+	if first == "" and n == 1:
+		first = who
+	var start := maxi(0, ord.find(first))
+	var at := func(x: String) -> int: return posmod(ord.find(x) - start, maxi(1, ord.size()))
+	var last: int = rounds.keys().max() if rounds.size() > 0 else 0
+	var r := 1
+	if last > 0:
+		r = rounds[last][0]
+		# el mismo jugador dos veces seguidas es un turno extra; si la cuenta da la vuelta, empieza otro
+		if who != rounds[last][1] and at.call(who) <= at.call(rounds[last][1]):
+			r += 1
+	elif n > 1:
+		r = (n - 1) / maxi(1, ord.size()) + 1
+	rounds[n] = [r, who]
+	if save_info.size() > 0:
+		save_info["rounds"] = {"n": n, "r": r, "who": who, "first": first}
+	var hb: Hub = get_parent().get("hub") if get_parent() else null
+	if hb:
+		hb.call["rounds"] = {"n": n, "r": r, "who": who, "first": first}
+	return r
+
+## Al entrar a mitad, por dónde iba la mesa.
+func round_from(d) -> void:
+	if d is Dictionary and d.has("n"):
+		rounds = {int(d.n): [int(d.r), str(d.who)]}
+		first = str(d.get("first", ""))
+
+func _now_round() -> int:
+	return round_of(int(view.get("turn", 0)), str(view.get("activePlayerName", "")))
+
 # ---------------------------------------------------------------- guardar la partida
 
 var save_info := {}          # solo en el ordenador que lleva el motor
@@ -336,6 +387,7 @@ func _mark_turn() -> void:
 	if save_info.is_empty() or over or int(view.get("turn", 0)) == int(save_info.get("turn", 0)):
 		return
 	save_info["turn"] = int(view.turn)
+	save_info["round"] = _now_round()
 	save_info["at"] = Time.get_unix_time_from_system()
 	save_info["day"] = Time.get_datetime_string_from_system(false, true).left(16)
 	save_info["who"] = view.players.map(func(p): return [str(mats.get(p.name, {}).get("name", p.name)), int(p.life)])
@@ -1394,6 +1446,7 @@ func _place() -> void:
 	var h := size.y
 	# en orden de turno, empezando por el siguiente a mí
 	var ord: Array = view.players.map(func(p): return p.playerId)
+	ord.reverse()
 	var at := ord.find(Game.pid)
 	var foes: Array = ord.slice(at + 1) + ord.slice(0, at)
 	var top := h * (0.36 if foes.size() < 4 else 0.42)
@@ -1434,7 +1487,7 @@ func _draw_all() -> void:
 			for c in Game.state(p).get("zones", {}).get(z, []):
 				_mark(c)
 		boards[p].sync()
-	head.text = Lang.x("Turno %d: %s") % [int(view.get("turn", 0)), Lang.x("te toca") if view.get("activePlayerId", "") == Game.pid else Game.pname(str(view.get("activePlayerId", "")))]
+	head.text = Lang.x("Turno %d: %s") % [_now_round(), Lang.x("te toca") if view.get("activePlayerId", "") == Game.pid else Game.pname(str(view.get("activePlayerId", "")))]
 	for c in phases.get_children():
 		phases.remove_child(c)
 		c.queue_free()

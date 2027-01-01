@@ -31,7 +31,7 @@ func _ready():
 	await Cards.load_web(base + "a.png", "tok"); Cards.web_tex["tokhttps://prueba/a.png"] = Cards.web_tex["tok" + base + "a.png"]
 	Game.profile.erase("fichas"); Game.profile.erase("fimg")
 	t.token_dialog(); await w(.5); var dl = t.get_child(t.get_child_count() - 1); var es: Array = dl.find_children("*", "LineEdit", true, false).filter(func(e): return not e.get_parent() is SpinBox); 
-	for i in [[1, "Dragón de Jano"], [2, "Criatura — Dragón"], [3, "5"], [4, "5"], [5, "Vuela. Siempre que ataque, roba una carta."], [6, "prueba/a.png"]]: es[i[0]].text = i[1]
+	for i in [[1, "Dragón de prueba"], [2, "Criatura — Dragón"], [3, "5"], [4, "5"], [5, "Vuela. Siempre que ataque, roba una carta."], [6, "prueba/a.png"]]: es[i[0]].text = i[1]
 	await shot("tk0"); var bt: Array = dl.find_children("*", "Button", true, false).filter(func(b): return b.text == "Crear ficha propia"); bt[0].pressed.emit(); await w(.8)
 	var c = Game.me.zones.bf[-1]; ok(c.get("im", "") == "https://prueba/a.png" and Game.profile.fichas.size() == 1, "ficha propia con imagen, guardada en el perfil")
 	await Game.add_token("", "Tesoro", 3, {"type": "Token Artifact Treasure", "text": "", "p": "", "t": ""}); Game.dress_all(Game.me.zones.bf[-1], ["https://prueba/p.jpg", false], true)

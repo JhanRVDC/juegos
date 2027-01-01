@@ -710,7 +710,7 @@ func saves_dialog() -> void:
 	for s in l:
 		var h := _row(10)
 		col.add_child(h)
-		var t := UI.label("%s\n%s" % [Lang.x("Turno %d, %s%s") % [int(s.turn), s.get("day", ""), "" if s.get("kept", false) else Lang.x(" (se cerró sin guardar)")], ", ".join(s.get("who", []).map(func(w): return "%s %d" % [w[0], int(w[1])]))], 18)
+		var t := UI.label("%s\n%s" % [Lang.x("Turno %d, %s%s") % [int(s.get("round", s.turn)), s.get("day", ""), "" if s.get("kept", false) else Lang.x(" (se cerró sin guardar)")], ", ".join(s.get("who", []).map(func(w): return "%s %d" % [w[0], int(w[1])]))], 18)
 		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		t.size_flags_horizontal = SIZE_EXPAND_FILL
 		h.add_child(t)
@@ -807,6 +807,7 @@ func load_game(s: Dictionary) -> void:
 		xt.expect(q)
 	xt.mats = s.looks
 	xt.save_info = {"pid": s.pid, "names": s.names, "looks": s.looks, "deck": s.deck, "riv": s.get("riv", []), "online": far}
+	xt.round_from(s.get("rounds"))
 	UI.close(v)
 	_enter(xt, m)
 	if not await m.start():
@@ -923,6 +924,7 @@ func _join_engine(from: String, q: Dictionary) -> void:
 	t.online = true
 	t.know(mine)
 	t.mats = q.looks
+	t.round_from(q.get("rounds"))
 	for one in q.get("arts", []) if q.get("arts") is Array else []:
 		t.by_hand.arts[str(one.get("o", {}).get("nombre", ""))] = one
 	# puede que la partida ya vaya por la mitad: entonces solo se vuelve a entrar
@@ -1581,7 +1583,7 @@ func lobby() -> void:
 		else:
 			host_engine(), true)
 	if resume.size() > 0:
-		start.text = Lang.x("Continuar la partida guardada, turno %d") % int(resume.turn)
+		start.text = Lang.x("Continuar la partida guardada, turno %d") % int(resume.get("round", resume.turn))
 		var wait := UI.label(Lang.x("Jugaban: %s. Pásales el código. Si alguien no viene, su sitio pasa turno hasta que entre.") % ", ".join(resume.get("who", []).map(func(w): return w[0])), 16, UI.SOFT)
 		wait.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		r.add_child(wait)

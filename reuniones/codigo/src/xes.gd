@@ -31,6 +31,10 @@ static func log(t: String) -> String:
 	if m:
 		t = m.get_string(1)
 		by = _src(m.get_string(2))
+	if Combat.rx("^The game carries on from").search(t):
+		return ""
+	if Combat.rx("^Game resumed at").search(t):
+		return "Sigue la partida guardada"
 	if Combat.rx("(?i)^match score|mulligan type|^\\d+ games? .*started|game has started").search(t):
 		return ""
 	if Combat.rx(" from (stack|hand) onto the Battlefield$| from stack into their graveyard$|^(.+) catch connection problems| did \\d+ combat damage to .+ during the game| paid for |has lost the game$| removed from combat$|'s library is shuffled").search(t):

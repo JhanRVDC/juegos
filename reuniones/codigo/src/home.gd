@@ -319,7 +319,7 @@ func _betas() -> void:
 			v.add_child(l)
 		if is_instance_valid(self) and tab == 5:
 			go(5, false))
-	_put(Cell.new("Copiar el informe del motor", "Si no arranca o una carta hace algo raro, pégaselo a Jano", "", func():
+	_put(Cell.new("Copiar el informe del motor", "Si no arranca o una carta hace algo raro, pégaselo a quien te pasó el juego", "", func():
 		DisplayServer.clipboard_set("Reuniones Mágicas %s, motor\n%s" % [Boot.VERSION, Motor.diary()])
 		var v := UI.dialog(main, "Informe copiado", 460)
 		v.add_child(UI.label("Ya lo tienes en el portapapeles.", 18))), 0, 3, 6, 3)
