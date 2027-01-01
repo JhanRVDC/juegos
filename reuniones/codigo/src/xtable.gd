@@ -826,9 +826,10 @@ func _question(k: String, d: Dictionary) -> void:
 				l.append(["Hecho" if picked.size() > 0 or done != "" else "Ninguna", func(): _uuid(null), true])
 			elif not d.get("flag", false):
 				l.append(["Cancelar", func(): _uuid(null)])
-			for p in view.players:
-				if can.has(p.playerId):
-					l.append([Lang.x("A ti") if p.playerId == Game.pid else Game.pname(p.playerId), func(): _uuid(p.playerId)])
+			# en el mismo orden en que están sentados arriba, y yo el último
+			for p in seats():
+				if can.has(p):
+					l.append([Lang.x("A ti") if p == Game.pid else Game.pname(p), func(): _uuid(p)])
 			_bar(t, l)
 			if from.size() > 0:
 				_pick_cards(t, from.values(), l)
@@ -1439,6 +1440,13 @@ func _finish(k: String, d) -> void:
 
 # ---------------------------------------------------------------- dibujo
 
+## Los rivales de izquierda a derecha, como se ven, y al final yo.
+func seats() -> Array:
+	var ord: Array = view.get("players", []).map(func(p): return p.playerId)
+	ord.reverse()
+	var at := ord.find(Game.pid)
+	return ord.slice(at + 1) + ord.slice(0, at + 1)
+
 func _place() -> void:
 	if boards.is_empty() or size.x < 200 or not boards.has(Game.pid):
 		return
@@ -1593,8 +1601,8 @@ func _paint_arrows() -> void:
 				var box := Rect2(to - (Vector2(v.size.y, v.size.x) if v.data.get("t", false) else v.size) / 2, Vector2(v.size.y, v.size.x) if v.data.get("t", false) else v.size)
 				arrows.draw_rect(box.grow(3), AIM, false, 4)
 			elif p == q[1]:
-				to = boards[p].global_position + Vector2(boards[p].info_w / 2, 88)
-				arrows.draw_arc(to, 46, 0, TAU, 40, AIM, 5, true)
+				to = boards[p].global_position + boards[p].life_at()
+				arrows.draw_arc(to, 38, 0, TAU, 40, AIM, 5, true)
 		if to == Vector2.INF:
 			for h in stack_box.get_children():
 				if str(h.get_meta("u", "")) == q[1]:

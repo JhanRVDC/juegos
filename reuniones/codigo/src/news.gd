@@ -3,6 +3,7 @@ extends RefCounted
 ## Lo que ha cambiado en cada versión, la última primero.
 
 const LIST := [
+	["2.2.2", "01/01/2027", ["Al elegir a quién atacas, los rivales salen en el mismo orden en que los ves arriba", "El daño de comandante se ve en circulitos junto a la vida, uno por cada comandante rival. Pasa el ratón por encima para ver cuál es"]],
 	["2.2.1", "01/01/2027", ["El número de turno sube cuando vuelve a tocarle a quien empezó, no con cada jugador", "Los rivales salen de izquierda a derecha en el orden en que juegan después de ti"]],
 	["2.2", "01/01/2027", ["Guardar la partida: Menú, Guardar y salir. Se sigue otro día desde Continuar, contra la IA o con amigos; se guarda solo en el ordenador de quien crea la sala", "Si el juego se cierra de golpe, la partida también queda en Continuar, al empezar el último turno", "Al continuar con amigos, si falta alguien su sitio pasa turno hasta que entre", "Botón Deshacer, o Ctrl+Z: vuelve atrás tus últimas jugadas de la fase, o al principio del turno", "Crowded Crypt y otras habilidades que piden girar la propia carta ya se pueden pagar solas: el juego gastaba esa misma carta en pagarlas", "Las tierras que dan el mismo maná se montan juntas, y puedes amontonar cualquier carta soltándola encima de otra", "Ya se pueden colocar cartas a la derecha de tu mesa"]],
 	["2.1.2", "01/01/2027", ["La barra de las preguntas ya no sale enorme al empezar", "Al elegir un tipo de criatura ya salen todos los de tu mazo: faltaban los que tenías en la mesa o en la mano"]],

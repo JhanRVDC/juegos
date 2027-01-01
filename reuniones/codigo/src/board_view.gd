@@ -78,7 +78,7 @@ func sync() -> void:
 	modulate = Color(0.6, 0.6, 0.6) if s.dead else Color.WHITE
 	info_w = clampf(size.x * 0.16, 98.0 if size.x < 340 else 122.0, 190.0)
 	cm.set_shader_parameter("left", info_w)
-	var hurt := hits(s).size() > 0
+	var hurt := hits(s).size() > 0 and not rings()
 	var pair: bool = s.get("cmds", []).size() > 1
 	var ph := minf((size.y - (166 if hurt else 126)) / 2.0 - 6, (info_w - 22) / 2.0 * CardView.RATIO)
 	var pw := ph / CardView.RATIO
@@ -444,15 +444,18 @@ func _paint() -> void:
 	frame.draw_string(UI.bold, Vector2(12, 28), Lang.x(n), HORIZONTAL_ALIGNMENT_CENTER, info_w - 16, 18, UI.TEXT if Game.online(pid) else UI.SOFT)
 	# la vida, dentro de un aro con los colores del comandante
 	var life := int(s.life)
-	var o := Vector2(4 + info_w / 2.0, 66)
+	var o := life_at()
+	var lr := 26.0 if rings() else 31.0
 	var cols := UI.ci_syms(s.get("ci", []))
-	frame.draw_circle(o, 31, Color(UI.DEEP, 0.9), true, -1, true)
-	frame.draw_arc(o, 31, 0, TAU, 64, Color(UI.LIGHT, 0.55), 2, true)
+	frame.draw_circle(o, lr, Color(UI.DEEP, 0.9), true, -1, true)
+	frame.draw_arc(o, lr, 0, TAU, 64, Color(UI.LIGHT, 0.55), 2, true)
 	for i in cols.size():
 		var an := PI / 2 - (i - (cols.size() - 1) / 2.0) * 0.62
-		UI.pip(frame, o + Vector2(cos(an), sin(an)) * 31, 8.5, cols[i])
+		UI.pip(frame, o + Vector2(cos(an), sin(an)) * lr, 8.5 if lr > 30 else 7.5, cols[i])
 	var lt := "Fuera" if s.dead else str(life)
 	var ls := 19 if s.dead else (28 if lt.length() > 2 else 36)
+	if rings():
+		ls = int(ls * 0.84)
 	frame.draw_string(UI.display, o + Vector2(-40, ls * 0.33), Lang.x(lt), HORIZONTAL_ALIGNMENT_CENTER, 80, ls, UI.DANGER if life <= 10 else UI.TEXT)
 	var bits: Array = []
 	if not mine():
@@ -468,7 +471,10 @@ func _paint() -> void:
 		bits.append("Iniciativa")
 	if int(s.get("speed", 0)) > 0:
 		bits.append("Vel. %d" % int(s.speed))
-	_paint_hits(s)
+	if rings():
+		_paint_rings()
+	else:
+		_paint_hits(s)
 	frame.draw_string(UI.body, Vector2(10, 120), "  ".join(bits.map(func(t): return Lang.x(t))), HORIZONTAL_ALIGNMENT_CENTER, info_w - 12, 15, UI.TEXT)
 	if not mine():
 		# el maná que tiene flotando y lo que le falta por pagar
@@ -502,6 +508,67 @@ static func hits(s: Dictionary) -> Array:
 	o.sort_custom(func(a, b): return a[1] > b[1])
 	return o
 
+## Con motor: la vida a la izquierda y, a su derecha, un circulito por cada comandante rival con el daño que le ha hecho.
+func rings() -> bool:
+	return not (minus and minus.visible) and (Motor.busy or Replay.viewing)
+
+func life_at() -> Vector2:
+	if not rings() or foes().is_empty():
+		return Vector2(4 + info_w / 2.0, 66)
+	return Vector2(9 + (info_w - 7 - _ring_w()) / 2.0, 66)
+
+## [[carta, daño, de quién]] de todos los comandantes rivales, también los que aún no han pegado, en el orden de la mesa.
+func foes() -> Array:
+	var o: Array = []
+	var s := Game.state(pid)
+	var cd: Dictionary = s.get("cd", {})
+	var ps: Array = table.seats() if table.has_method("seats") else Game.players()
+	for p in ps:
+		for c in Game.state(p).get("cmds", []):
+			var n := int(cd.get(c.u, 0))
+			if p != pid or n > 0:
+				o.append([c, n, p])
+	return o
+
+func _ring_r() -> float:
+	var n := foes().size()
+	return 13.0 if n <= 3 and info_w > 110 else (11.0 if n <= 3 else 9.5)
+
+func _ring_w() -> float:
+	return (_ring_r() * 2 + 5) * (1 if foes().size() <= 3 else 2)
+
+func _ring_at(i: int, n: int) -> Vector2:
+	var r := _ring_r()
+	var per := n if n <= 3 else ceili(n / 2.0)
+	var row := i % per
+	var x := info_w - 2 - _ring_w() + r + 1 + (i / per) * (r * 2 + 4)
+	return Vector2(x, 75 + (row - (per - 1) / 2.0) * (r * 2 + 3))
+
+func _paint_rings() -> void:
+	var l := foes()
+	var r := _ring_r()
+	for i in l.size():
+		var at := _ring_at(i, l.size())
+		var n: int = l[i][1]
+		var im: Texture2D = Cards.big_art(l[i][0].s)
+		frame.draw_circle(at, r, UI.DEEP, true, -1, true)
+		if im:
+			var pts := PackedVector2Array()
+			var uv := PackedVector2Array()
+			var k := float(im.get_height()) / im.get_width()
+			for a in 28:
+				var v := Vector2(cos(a * TAU / 28), sin(a * TAU / 28))
+				pts.append(at + v * r)
+				uv.append(Vector2(0.5 + v.x * 0.5 * k, 0.5 + v.y * 0.5))
+			var tone := 0.45 if n > 0 else 0.62
+			frame.draw_polygon(pts, PackedColorArray([Color(tone, tone, tone)]), uv, im)
+		var col: Color = UI.DANGER if n >= 15 else (UI.LIGHT if n > 0 else Color(UI.SOFT, 0.5))
+		frame.draw_arc(at, r, 0, TAU, 40, col, 2.0 if n > 0 else 1.2, true)
+		if n > 0:
+			var fs := int(r * (1.25 if n < 10 else 1.1))
+			frame.draw_string_outline(UI.display, at + Vector2(-r, fs * 0.34), str(n), HORIZONTAL_ALIGNMENT_CENTER, r * 2, fs, 5, Color(0, 0, 0, 0.85))
+			frame.draw_string(UI.display, at + Vector2(-r, fs * 0.34), str(n), HORIZONTAL_ALIGNMENT_CENTER, r * 2, fs, Color.WHITE)
+
 const HIT_Y := 128.0
 ## La cara de cada comandante con el daño que ha hecho. Con 21 se pierde.
 func _paint_hits(s: Dictionary) -> void:
@@ -526,6 +593,12 @@ func _paint_hits(s: Dictionary) -> void:
 		x += cell
 
 func _get_tooltip(at: Vector2) -> String:
+	if rings():
+		var f := foes()
+		for i in f.size():
+			if at.distance_to(_ring_at(i, f.size())) < _ring_r() + 2:
+				return Lang.x("%s, de %s: %d de daño de comandante. Con 21 se pierde.") % [Cards.display_name(f[i][0].s, f[i][0].n), Game.pname(f[i][2]), f[i][1]]
+		return ""
 	if at.x < info_w and at.y > HIT_Y - 4 and at.y < HIT_Y + 30:
 		var l := hits(Game.state(pid))
 		if l.size() > 0:

@@ -35,7 +35,7 @@ func number(title: String, now: int, lo: int, hi: int, cb: Callable) -> void:
 	s.get_line_edit().select_all()
 
 func _people(cb: Callable, me := true) -> Array:
-	return t.view.get("players", []).filter(func(p): return me or p.playerId != Game.pid).map(func(p): return [Game.pname(p.playerId), func(): cb.call(p.playerId)])
+	return t.seats().filter(func(p): return me or p != Game.pid).map(func(p): return [Game.pname(p), func(): cb.call(p)])
 
 # ---------------------------------------------------------------- una carta
 
