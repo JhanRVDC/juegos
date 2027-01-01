@@ -203,7 +203,7 @@ func _layout(s: Dictionary) -> void:
 	for c in free:
 		var put := false
 		for hp in heaps:
-			if _twin(hp[0], c, att) and absf(float(hp[0].px) - float(c.px)) < 0.006 and absf(float(hp[0].py) - float(c.py)) < 0.006:
+			if (_twin(hp[0], c, att) or c.get("eng", false)) and absf(float(hp[0].px) - float(c.px)) < 0.006 and absf(float(hp[0].py) - float(c.py)) < 0.006:
 				hp.append(c)
 				pile_of[c.u] = pile_of[hp[0].u]
 				pile_of[c.u].append(c.u)
@@ -222,7 +222,7 @@ func _layout(s: Dictionary) -> void:
 		var heap: Array = pile_of[c.u]
 		var pos := home + Vector2(minf(cw * 0.12, cw * 0.7 / maxf(1, heap.size() - 1)) * heap.find(c.u), 0)
 		# las giradas de un montón, al lado de las que aún no lo están
-		if c.t and free.any(func(q): return not q.t and q.s == c.s and q.n == c.n and absf(float(q.px) - float(c.px)) < 0.006 and absf(float(q.py) - float(c.py)) < 0.006):
+		if c.t and free.any(func(q): return not q.t and (q.s == c.s and q.n == c.n or c.get("eng", false)) and absf(float(q.px) - float(c.px)) < 0.006 and absf(float(q.py) - float(c.py)) < 0.006):
 			pos.x += cw * 1.55
 		homes[c.u] = home
 		var a: Array = att.get(c.u, [])
@@ -263,6 +263,8 @@ var homes := {}
 
 ## ¿Son iguales y sin nada que las distinga?
 func _twin(a: Dictionary, b: Dictionary, att := {}) -> bool:
+	if a.has("mk") and a.mk == b.get("mk", "") and a.t == b.t:
+		return _plain(a, att) and _plain(b, att)
 	return a.has("was") == b.has("was") and a.get("cp", false) == b.get("cp", false) and a.s == b.s and a.n == b.n and a.t == b.t and a.get("im", "") == b.get("im", "") and a.get("bp", []) == b.get("bp", []) and a.get("bt", []) == b.get("bt", []) and _plain(a, att) and _plain(b, att)
 
 ## Junta las fichas iguales de una fila aunque hayan entrado en momentos distintos.
@@ -270,7 +272,7 @@ func _together(l: Array, att: Dictionary) -> Array:
 	var o: Array = []
 	for c in l:
 		var at := -1
-		if c.get("k", false):
+		if c.get("k", false) or c.has("mk"):
 			for i in range(o.size() - 1, -1, -1):
 				if _twin(o[i], c, att):
 					at = i
@@ -352,10 +354,15 @@ func magnet(q: Vector2, skip: Array) -> Dictionary:
 	var me_f := Game.find(skip[0]) if skip.size() > 0 else []
 	if me_f.size() > 0:
 		for u in goal:
-			if not skip.has(u) and cards.has(u) and cards[u].data.s == me_f[2].s and cards[u].data.n == me_f[2].n and not cards[u].data.has("a"):
-				if absf(goal[u].x - q.x) < s.x * 0.5 and absf(goal[u].y - q.y) < s.y * 0.35:
+			if skip.has(u) or not cards.has(u) or cards[u].data.has("a") or cards[u].owner_pid != pid:
+				continue
+			var twin: bool = cards[u].data.s == me_f[2].s and cards[u].data.n == me_f[2].n or cards[u].data.has("mk") and cards[u].data.mk == me_f[2].get("mk", "")
+			# con motor se puede amontonar cualquier cosa, soltándola bien encima
+			if twin or me_f[2].get("eng", false):
+				if absf(goal[u].x - q.x) < s.x * (0.5 if twin else 0.28) and absf(goal[u].y - q.y) < s.y * (0.35 if twin else 0.25):
 					out.pos = goal[u]
 					out["heap"] = true
+					out["on"] = u
 					return out
 	var by := s.y * 0.3
 	var row: Array = []
@@ -593,7 +600,9 @@ func drop_at(p: Vector2, d: Dictionary) -> void:
 		return
 	if table.has_method("pin"):
 		if d.zone == "bf":
-			table.pin(d.uids, unspot(magnet(p, d.uids).pos))
+			var g := magnet(p, d.uids)
+			# al soltarla sobre otra, las de debajo se quedan quietas en ese mismo sitio
+			table.pin(d.uids + (pile_of.get(g.on, [g.on]).filter(func(u): return not d.uids.has(u)) if g.has("on") else []), unspot(g.pos), g.has("on"))
 		else:
 			table._drop(d)
 		return

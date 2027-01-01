@@ -35,7 +35,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "riv", "red", "barra", "pic", "amano", "tes", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "riv", "red", "crip", "lee", "undo", "gon", "guar", "barra", "pic", "amano", "tes", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -555,6 +555,8 @@ func start_engine(mine: Dictionary, riv: Array, skill := 2, watch := "") -> bool
 			return fail.call("El motor no acepta el mazo de %s: %s" % [q.name, m.error])
 		t.mats[Motor.plain_name(q.name)] = {"name": q.name, "art": _lead(q.deck)}
 	UI.close(v)
+	if watch == "":
+		t.save_info = {"pid": Game.profile.pid, "names": {Game.profile.pid: who}, "looks": t.mats, "deck": mine, "riv": riv.map(func(q): return q.deck), "online": false}
 	_swap(t, "xtable")
 	if gone.size() > 0:
 		t._toast.call_deferred(Lang.x("XMage aún no tiene: %s. Van tierras en su lugar.") % ", ".join(gone))
@@ -678,10 +680,140 @@ func host_engine() -> void:
 	for p in bots:
 		xt.expect(bots[p])
 	xt.mats = looks
+	var people := {}
+	for p in names:
+		if not bots.has(p):
+			people[p] = names[p]
+	xt.save_info = {"pid": Game.profile.pid, "names": people, "looks": looks, "deck": mine, "riv": bots.values(), "online": true}
 	UI.close(v)
 	_enter(xt, m)
 	if not await m.start():
 		_say_error("El motor no ha podido empezar: %s" % m.error)
+
+# ---------------------------------------------------------------- seguir una partida guardada
+
+var resume := {}             # la que se va a continuar desde la sala
+
+func saves_dialog() -> void:
+	var v := UI.dialog(self, "Partidas guardadas", 760)
+	var l := Saves.list()
+	if l.is_empty():
+		v.add_child(UI.label("No hay ninguna. En una partida, usa Menú, Guardar y salir.", 18))
+		return
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(740, mini(440, l.size() * 92))
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	var col := _col(10)
+	col.size_flags_horizontal = SIZE_EXPAND_FILL
+	sc.add_child(col)
+	for s in l:
+		var h := _row(10)
+		col.add_child(h)
+		var t := UI.label("%s\n%s" % [Lang.x("Turno %d, %s%s") % [int(s.turn), s.get("day", ""), "" if s.get("kept", false) else Lang.x(" (se cerró sin guardar)")], ", ".join(s.get("who", []).map(func(w): return "%s %d" % [w[0], int(w[1])]))], 18)
+		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		t.size_flags_horizontal = SIZE_EXPAND_FILL
+		h.add_child(t)
+		h.add_child(UI.button("Continuar", func():
+			UI.close(v)
+			if s.get("online", false):
+				# con amigos: se abre una sala y se empieza cuando estén
+				resume = s
+				if Net.room == "" or Net.local:
+					Game.create_room()
+				lobby()
+			else:
+				load_game(s), true))
+		h.add_child(UI.button("Borrar", func():
+			Saves.drop(s.id)
+			h.queue_free()))
+
+## Monta la partida guardada como estaba al empezar el turno. Quien falte puede entrar después: su sitio pasa mientras tanto.
+func load_game(s: Dictionary) -> void:
+	if not Motor.installed() and not OS.has_environment("MESA_MOTOR_URL"):
+		_get_engine(load_game.bind(s))
+		return
+	resume = {}
+	var far: bool = s.get("online", false)
+	var v := UI.dialog(self, "Cargando la partida", 480, false)
+	var l := UI.label("Arrancando el motor de reglas...", 18, UI.SOFT)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(l)
+	var m := Motor.new()
+	add_child(m)
+	var friends: Array = s.names.keys().filter(func(p): return p != s.pid)
+	if far:
+		hub = Hub.new()
+		hub.guests = friends
+		add_child(hub)
+	var sitters: Array = []
+	var fail := func(t: String):
+		if m.table_id != "":
+			m.tell("tableRemove", ["", m.room, m.table_id])
+			await get_tree().create_timer(.3).timeout
+		UI.close(v)
+		for q in sitters:
+			if is_instance_valid(q):
+				q.queue_free()
+		m.queue_free()
+		if hub:
+			hub.queue_free()
+			hub = null
+			Net.send({"k": "me", "a": "no"})
+		_say_error(t)
+	if not OS.has_environment("MESA_MOTOR_URL") and not Motor.launch():
+		await fail.call("Falta el motor de reglas")
+		return
+	if not await m.open(OS.get_environment("MESA_MOTOR_URL") if OS.has_environment("MESA_MOTOR_URL") else "ws://127.0.0.1:%d" % Motor.PORT, 300.0) or not await m.login(str(s.names[s.pid])):
+		await fail.call("El motor de reglas no arranca.")
+		return
+	var t = await m.ask("gameLoad", [s.id, "", ""], 90)
+	if not t is String:
+		await fail.call(Lang.x("No se puede cargar: %s") % m.error)
+		return
+	m.table_id = t
+	if await m.ask("gameSit", [t, ""], 90) != true:
+		await fail.call(Lang.x("No se puede cargar: %s") % m.error)
+		return
+	if far:
+		hub.call = {"tid": t, "names": s.names, "looks": s.looks, "save": true}
+		var until := Time.get_ticks_msec() + 15000
+		while true:
+			var q = await m.ask("roomGetTableById", [m.room, t])
+			if not q is Dictionary:
+				await fail.call("Se ha perdido la mesa del motor.")
+				return
+			var here: Array = q.seats.map(func(x): return x.playerName)
+			var miss: Array = friends.filter(func(p): return not here.has(s.names[p]))
+			if miss.is_empty():
+				break
+			# a quien está en la sala se le da un rato; a quien no, se le guarda el sitio
+			var gone: Array = miss.filter(func(p): return not Game.others.has(p) or not Game.online(p) or Time.get_ticks_msec() > until)
+			l.text = Lang.x("Esperando a que entre %s...") % ", ".join(miss.map(func(p): return str(s.looks.get(s.names[p], {}).get("name", s.names[p]))))
+			for p in gone:
+				var k := Sitter.new()
+				add_child(k)
+				sitters.append(k)
+				hub.sitters[p] = k
+				if not await k.take_seat(str(s.names[p]), t):
+					await fail.call(Lang.x("No se puede cargar: %s") % k.error)
+					return
+			await get_tree().create_timer(.7).timeout
+	var xt: Control = load("res://src/xtable.gd").new()
+	xt.m = m
+	xt.online = far
+	xt.know(s.deck)
+	for q in s.get("riv", []):
+		xt.expect(q)
+	xt.mats = s.looks
+	xt.save_info = {"pid": s.pid, "names": s.names, "looks": s.looks, "deck": s.deck, "riv": s.get("riv", []), "online": far}
+	UI.close(v)
+	_enter(xt, m)
+	if not await m.start():
+		_say_error("El motor no ha podido empezar: %s" % m.error)
+		return
+	# la mesa nueva se guarda con su propio número
+	Saves.drop(s.id)
 
 func _enter(t: Control, m: Motor) -> void:
 	_swap(t, "xtable")
@@ -739,6 +871,15 @@ func _net_engine(from: String, q: Dictionary) -> void:
 		_join_engine(from, q)
 	elif q.get("a", "") == "no":
 		_going = ""
+	elif q.get("a", "") == "guardada" and kind == "xtable" and screen.online and screen.m.cable:
+		screen.over = true
+		var host := Game.pname(from)
+		screen.leave.emit()
+		await get_tree().create_timer(1.4).timeout
+		var v := UI.dialog(self, "Partida guardada", 460)
+		var l := UI.label(Lang.x("%s ha guardado la partida. Para seguir otro día, entrad en la sala que cree.") % host, 18)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(l)
 	elif q.get("a", "") == "arte" and kind == "xtable":
 		screen.by_hand.learn(q.get("one"))
 		# quien vuelva a entrar también tiene que verla
@@ -755,6 +896,8 @@ var _reports := 0
 func _join_engine(from: String, q: Dictionary) -> void:
 	var mine: Dictionary = Game.deck.duplicate(true)
 	var who := str(q.names.get(Net.pid, ""))
+	if q.get("save", false) and not mine.has("cards"):
+		mine = {"name": "", "cards": []}
 	if who == "" or not mine.has("cards"):
 		_going = ""
 		return
@@ -783,7 +926,12 @@ func _join_engine(from: String, q: Dictionary) -> void:
 	for one in q.get("arts", []) if q.get("arts") is Array else []:
 		t.by_hand.arts[str(one.get("o", {}).get("nombre", ""))] = one
 	# puede que la partida ya vaya por la mitad: entonces solo se vuelve a entrar
-	if str(q.get("gid", "")) == "":
+	if str(q.get("gid", "")) == "" and q.get("save", false):
+		if await m.ask("gameSit", [str(q.tid), ""], 90) != true:
+			t.free()
+			fail.call(Lang.x("No se puede cargar: %s") % m.error)
+			return
+	elif str(q.get("gid", "")) == "":
 		l.text = "Leyendo tu mazo..."
 		await Motor.fill(mine)
 		if not await m.sit(who, false, await m.ready_deck(mine)):
@@ -1364,6 +1512,7 @@ func lobby() -> void:
 	st.clip_text = true
 	top.add_child(st)
 	top.add_child(UI.button("Salir de la sala", func():
+		resume = {}
 		Game.leave_room()
 		home()))
 	r.add_child(UI.label("¿Cómo quieres jugar?", 26, UI.TEXT, UI.display))
@@ -1426,7 +1575,16 @@ func lobby() -> void:
 		if Net.peers.size() > 0:
 			Game.drop_bot(Net.peers.keys()[-1]))
 	bots.add_child(fewer)
-	var start := UI.button("Empezar la partida", host_engine, true)
+	var start := UI.button("Empezar la partida", func():
+		if resume.size() > 0:
+			load_game(resume)
+		else:
+			host_engine(), true)
+	if resume.size() > 0:
+		start.text = Lang.x("Continuar la partida guardada, turno %d") % int(resume.turn)
+		var wait := UI.label(Lang.x("Jugaban: %s. Pásales el código. Si alguien no viene, su sitio pasa turno hasta que entre.") % ", ".join(resume.get("who", []).map(func(w): return w[0])), 16, UI.SOFT)
+		wait.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		r.add_child(wait)
 	start.custom_minimum_size.y = 52
 	r.add_child(start)
 	var by_hand := UI.button("Empezar con la mesa de siempre, sin motor", Game.start_game)
@@ -1460,6 +1618,13 @@ func lobby() -> void:
 		start.disabled = wait.size() > 0 or on == 0 or ps.size() < 2
 		by_hand.visible = start.visible
 		by_hand.disabled = wait.size() > 0 or on == 0
+		if resume.size() > 0:
+			start.disabled = on == 0
+			by_hand.visible = false
+			bots.visible = false
+			var here: Array = ps.filter(func(p): return resume.names.has(p)).map(func(p): return Game.pname(p))
+			why.text = Lang.x("Han llegado %d de %d: %s.") % [here.size(), resume.names.size(), ", ".join(here)]
+			return
 		if Game.me.mode == "":
 			why.text = "Elige cómo quieres jugar."
 		elif Game.me.deck == "":

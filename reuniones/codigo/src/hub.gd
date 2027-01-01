@@ -6,6 +6,7 @@ var ends := {}               # pid del amigo -> {"cable", "ws", "q"}
 var guests: Array = []       # a quién se deja pasar
 var call := {}               # la invitación que se repite hasta que entren
 var _t := 0.0
+var sitters := {}           # pid -> quien le guarda el sitio
 
 func _ready() -> void:
 	Net.message.connect(_msg)
@@ -29,6 +30,11 @@ func _msg(from: String, m: Dictionary) -> void:
 		var e := {"cable": c, "ws": ws, "q": []}
 		c.got.connect(func(x: String): e.q.append(x))
 		ends[from] = e
+		if sitters.has(from):
+			# ya ha llegado: el motor le devuelve su sitio en cuanto diga su nombre
+			sitters[from].ws.close()
+			sitters[from].queue_free()
+			sitters.erase(from)
 	ends[from].cable.take(m)
 
 func drop(p: String) -> void:
@@ -68,5 +74,8 @@ func _process(d: float) -> void:
 				Net.send({"k": "me", "a": "ven", "to": g}.merged(call))
 
 func _exit_tree() -> void:
+	for p in sitters:
+		if is_instance_valid(sitters[p]):
+			sitters[p].queue_free()
 	for p in ends:
 		ends[p].ws.close()

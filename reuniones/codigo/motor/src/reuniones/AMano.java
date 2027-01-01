@@ -90,6 +90,10 @@ public final class AMano {
                 return "No estas jugando esta partida.";
             }
             JsonObject o = new JsonParser().parse(json).getAsJsonObject();
+            String op = txt(o, "op", "");
+            if (op.equals("marca") || op.equals("atras") || op.equals("turno")) {
+                return Atras.pide(game, player, op, num(o, "n", 0));
+            }
             // la hace quien este contestando ahora: si no, habria que esperar a que me toque a mi
             Player who = game.getPlayers().values().stream()
                     .filter(p -> p.isHuman() && p.isInGame() && p.isWaitingForPriority()).findFirst().orElse(player);

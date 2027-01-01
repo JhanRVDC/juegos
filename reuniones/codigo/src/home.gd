@@ -193,7 +193,9 @@ func _play() -> void:
 			main.lobby(), 34), 0, 0, 5, 6)
 	_put(Cell.new("Jugar contra la IA", "Eliges mazo, rivales y bracket", _art(1), func(): if _named(): main.solo_dialog(false, true)), 5, 0, 4, 3)
 	var last: String = Game.profile.get("last", "")
-	_put(Cell.new("Partida rápida", Lang.x("Con %s, como la última vez") % last if last != "" else "Con tu primer mazo", _art(2), func(): if _named(): main.solo_dialog(true, true)), 5, 3, 4, 3)
+	_put(Cell.new("Partida rápida", Lang.x("Con %s, como la última vez") % last if last != "" else "Con tu primer mazo", _art(2), func(): if _named(): main.solo_dialog(true, true)), 5, 3, 2 if Saves.list().size() > 0 else 4, 3)
+	if Saves.list().size() > 0:
+		_put(Cell.new("Continuar", "Tus partidas guardadas", _art(3), main.saves_dialog), 7, 3, 2, 3)
 	var j := Cell.new("Unirse a una sala", "", "", Callable())
 	_put(j, 9, 0, 3, 3)
 	var v := VBoxContainer.new()

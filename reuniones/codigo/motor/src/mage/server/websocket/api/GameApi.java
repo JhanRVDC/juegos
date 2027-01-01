@@ -223,6 +223,8 @@ final class GameApi {
                             return true;
                         }),
 
+                // Reuniones Magicas: guardar la partida y seguir otro dia
+                Partidas.guarda(ctx), Partidas.cierra(ctx), Partidas.carga(ctx), Partidas.sienta(ctx), Partidas.borra(ctx),
                 // Reuniones Magicas: mover cosas a mano, a la vista de toda la mesa
                 RpcMethod.named("gameManual")
                         .session(1)

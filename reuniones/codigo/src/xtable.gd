@@ -64,6 +64,7 @@ func _ready() -> void:
 	add_child(menu_b)
 	stack_box.add_theme_constant_override("separation", 6)
 	stack_box.z_index = 3
+	stack_box.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(stack_box)
 	pool.draw.connect(_paint_pool)
 	pool.gui_input.connect(_click_pool)
@@ -74,6 +75,11 @@ func _ready() -> void:
 	sort_b.tooltip_text = "También puedes arrastrar una carta de la mano a otro sitio"
 	sort_b.visible = not watching
 	add_child(sort_b)
+	back_b = UI.button("Deshacer", go_back)
+	back_b.focus_mode = FOCUS_NONE
+	back_b.tooltip_text = "Vuelve atrás tu última jugada. También con Ctrl+Z"
+	back_b.visible = not watching
+	add_child(back_b)
 	m.lost.connect(_cut)
 	by_hand.t = self
 	add_child(by_hand)
@@ -112,7 +118,7 @@ func _menu() -> void:
 	UI.menu(self, [
 		[("✓ " if auto_pay else "    ") + Lang.x("Pagar el maná solo"), func(): auto_pay = not auto_pay],
 		[("✓ " if auto_pass else "    ") + Lang.x("Seguir solo si no puedo hacer nada"), func(): auto_pass = not auto_pass],
-		["Deshacer lo último", func(): m.act("UNDO")],
+		["Deshacer lo último", go_back],
 		["Recolocar mis cartas", func():
 			pins.clear()
 			_repin()],
@@ -123,12 +129,15 @@ func _menu() -> void:
 		"-",
 		["Volver a que me pregunte en todo", func(): m.act("PASS_PRIORITY_CANCEL_ALL_ACTIONS")],
 		"-",
+		["Guardar y salir", save_game if save_info.size() > 0 else Callable()],
 		["Salir" if watching else "Rendirse y salir", func():
 			if watching:
 				leave.emit()
 				return
 			var v := UI.dialog(self, "¿Salir de la partida?", 420)
-			_row(v, [["Rendirme y salir", func(): leave.emit(), true], ["Seguir jugando", func(): UI.close(v)]])]], menu_b.global_position + Vector2(0, 40))
+			_row(v, ([["Guardar y salir", save_game, true]] if save_info.size() > 0 else []) + [["Rendirme y salir", func():
+				Saves.drop(m.table_id)
+				leave.emit()], ["Seguir jugando", func(): UI.close(v)]])]], menu_b.global_position + Vector2(0, 40))
 
 func _exit_tree() -> void:
 	Replay.viewing = false
@@ -276,7 +285,7 @@ func _log(d: Dictionary) -> void:
 
 # ---------------------------------------------------------------- de su idioma al nuestro
 
-const COUNTERS := {"loyalty": "lealtad", "charge": "carga", "lore": "capítulo", "shield": "escudo", "stun": "aturdimiento", "time": "tiempo", "oil": "aceite", "p1p1": "+1/+1", "m1m1": "-1/-1"}
+const COUNTERS := {"loyalty": "lealtad", "charge": "carga", "lore": "capítulo", "shield": "escudo", "stun": "aturdimiento", "time": "tiempo", "oil": "aceite", "corpse": "cadáver", "p1p1": "+1/+1", "m1m1": "-1/-1"}
 
 func _see(v) -> void:
 	if not v is Dictionary or not v.has("players"):
@@ -315,7 +324,37 @@ func _see(v) -> void:
 					q.visible = false
 			move_child(b, 0)
 			boards[p] = b
+	_mark_turn()
 	_soon()
+
+# ---------------------------------------------------------------- guardar la partida
+
+var save_info := {}          # solo en el ordenador que lleva el motor
+
+## Al empezar cada turno se apunta por dónde va: si algo se cierra de golpe, también se puede seguir.
+func _mark_turn() -> void:
+	if save_info.is_empty() or over or int(view.get("turn", 0)) == int(save_info.get("turn", 0)):
+		return
+	save_info["turn"] = int(view.turn)
+	save_info["at"] = Time.get_unix_time_from_system()
+	save_info["day"] = Time.get_datetime_string_from_system(false, true).left(16)
+	save_info["who"] = view.players.map(func(p): return [str(mats.get(p.name, {}).get("name", p.name)), int(p.life)])
+	Saves.write(m.table_id, save_info)
+
+func save_game() -> void:
+	var id = await m.ask("gameSave", [m.game, ""])
+	if not id is String:
+		_toast(Lang.x("No se ha podido guardar: %s") % m.error)
+		return
+	save_info["kept"] = true
+	save_info["turn"] = 0
+	_mark_turn()
+	over = true
+	if online:
+		Net.send({"k": "me", "a": "guardada"})
+		await get_tree().create_timer(.8).timeout
+	await m.ask("gameClose", [m.game, "", ",".join(save_info.names.values())], 10)
+	leave.emit()
 
 var step := ""
 var _due := false
@@ -463,9 +502,9 @@ func _hand_to(u: String, before: String) -> void:
 	Game.me.zones.hand = _sorted(Game.me.zones.hand)
 	_soon()
 
-func pin(l: Array, at: Vector2) -> void:
+func pin(l: Array, at: Vector2, heap := false) -> void:
 	for i in l.size():
-		pins[l[i]] = [snappedf(clampf(at.x + i * 0.05, 0, 1), 0.001), snappedf(clampf(at.y, 0, 1), 0.001)]
+		pins[l[i]] = [snappedf(clampf(at.x + (0.0 if heap else i * 0.05), 0, 1), 0.001), snappedf(clampf(at.y, 0, 1), 0.001)]
 	_repin()
 
 func _repin() -> void:
@@ -530,6 +569,12 @@ func _card(c: Dictionary, p: String, z: String) -> Dictionary:
 	k["rules"] = c.get("rules", [])
 	if k.s != "" and not down:
 		Cards.early_big(k.s, int(k.get("f", 0)))
+	if z == "bf" and ty.contains("LAND"):
+		# las tierras que dan lo mismo se montan unas sobre otras
+		var mk: Array = _makes(c)[0].duplicate()
+		mk.sort()
+		if mk.size() > 0:
+			k["mk"] = "".join(mk) + ("!" if _special(c) else "")
 	if z == "bf" and pins.has(k.u) and p == Game.pid:
 		k["px"] = pins[k.u][0]
 		k["py"] = pins[k.u][1]
@@ -883,7 +928,45 @@ func _yes(v: bool) -> void:
 	_done()
 	m.yes(v)
 
+# ---------------------------------------------------------------- volver atrás
+
+var back_b: Button
+
+## Antes de cada jugada mía se apunta cómo estaba la mesa.
+func mark_play() -> void:
+	if ask.get("k", "") == "GAME_SELECT" and view.get("activePlayerId", "") == Game.pid and view.get("stack", {}).is_empty() and step in ["PRECOMBAT_MAIN", "POSTCOMBAT_MAIN"]:
+		m.tell("gameManual", [m.game, "", '{"op":"marca"}'])
+
+func go_back() -> void:
+	if over or watching:
+		return
+	if ask.get("k", "") in ["GAME_PLAY_MANA", "GAME_PLAY_XMANA"]:
+		# a medio pagar: se cancela y se vuelve a como estaba antes de lanzarla
+		_yes(false)
+		for i in 20:
+			await get_tree().create_timer(.1).timeout
+			if ask.get("k", "") == "GAME_SELECT":
+				break
+	if await m.ask("gameManual", [m.game, "", '{"op":"atras"}'], 10) == true:
+		return
+	if m.error.contains("espera"):
+		_toast(Lang.x("Ahora no se puede: espera a que te toque, con la pila vacía."))
+		return
+	var v := UI.dialog(self, "Deshacer", 520)
+	var l := UI.label("En esta fase no hay ninguna jugada tuya que deshacer. Puedes volver al principio de un turno; afecta a toda la mesa.", 18)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(l)
+	for q in [["Al principio de este turno", 0], ["Al principio del turno anterior", 1]]:
+		v.add_child(UI.button(q[0], func():
+			UI.close(v)
+			if await m.ask("gameManual", [m.game, "", JSON.stringify({"op": "turno", "n": q[1]})], 10) != true:
+				_toast(Lang.x("No se puede volver tan atrás."))))
+
 func _uuid(u) -> void:
+	if u != null and ask.get("k", "") == "GAME_SELECT":
+		_used = str(u)
+	if u != null and ask.get("k", "") == "GAME_SELECT" and can.has(u) and not picked.has(u):
+		mark_play()
 	_done()
 	m.uuid(u)
 
@@ -1001,6 +1084,7 @@ static func _special(c: Dictionary) -> bool:
 static func _costly(t: String) -> bool:
 	return Combat.rx("damage to you|[Pp]ay \\d+ life|lose \\d+ life|[Ss]acrifice|two mana|three mana|for each|amount of|Add X|Add \\{[^}]+\\} ?\\{").search(t) != null
 
+var _used := ""              # lo último que he pulsado: si su habilidad pide girarla, no puede pagarse con ella misma
 var _hands_off := ""         # hechizo que se ha pedido pagar a mano
 var _alone := ""             # o que lo pague el juego con las normales
 var _due_cost: Array = []
@@ -1034,7 +1118,7 @@ func _pay(text: String) -> bool:
 	var src: Array = []
 	var odd := 0
 	for u in _playable():
-		if mine.has(u) and not mine[u].get("tapped", false):
+		if mine.has(u) and u != _used and not mine[u].get("tapped", false):
 			var k := _makes(mine[u])
 			if k[0].is_empty():
 				continue
@@ -1296,6 +1380,7 @@ func _finish(k: String, d) -> void:
 		last_logs.append(_flat(str(d.get("message", ""))))
 		return
 	over = true
+	Saves.drop(m.table_id)
 	_done()
 	var v := _open(_es(_flat(str(d.get("gameInfo", "La partida ha terminado")) if d is Dictionary else "La partida ha terminado")), 560)
 	_row(v, [["Salir", func(): leave.emit(), true], ["Ver la mesa", func(): _done()]])
@@ -1330,6 +1415,7 @@ func _place() -> void:
 	pool.position = Vector2(12, h - 146)
 	pool.size = Vector2(150, 140)
 	sort_b.position = Vector2(w - sort_b.size.x - 14, h - sort_b.size.y - 8)
+	back_b.position = Vector2(w - back_b.size.x - 14, sort_b.position.y - back_b.size.y - 8)
 	stack_box.position = Vector2(w - 250, top + 62)
 	if bar.visible:
 		_place_bar()
@@ -1641,6 +1727,9 @@ func browse(p: String, zone: String, _n := 0, _x := false) -> void:
 		g.add_child(b)
 
 func _unhandled_key_input(e: InputEvent) -> void:
+	if e.pressed and not e.echo and e.keycode == KEY_Z and e.ctrl_pressed and not chat.has_focus():
+		go_back()
+		return
 	if e.pressed and not e.echo and e.keycode == KEY_SPACE and bar.visible and btns.get_child_count() > 0 and not chat.has_focus():
 		var b = btns.get_child(0)
 		if b is Button:

@@ -12,6 +12,7 @@ const COUNTERS := [["+1/+1", "+1/+1"], ["-1/-1", "-1/-1"], ["loyalty", "lealtad"
 
 func order(o: Dictionary) -> void:
 	var m: Motor = t.m
+	t.mark_play()
 	if await m.ask("gameManual", [m.game, "", JSON.stringify(o)]) != true:
 		t._toast(Lang.x("No se ha podido: %s") % m.error)
 
