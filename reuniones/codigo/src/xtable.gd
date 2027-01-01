@@ -528,6 +528,8 @@ func _card(c: Dictionary, p: String, z: String) -> Dictionary:
 	if c.get("summoningSickness", false) and ty.contains("CREATURE"):
 		k["sick"] = true
 	k["rules"] = c.get("rules", [])
+	if k.s != "" and not down:
+		Cards.early_big(k.s, int(k.get("f", 0)))
 	if z == "bf" and pins.has(k.u) and p == Game.pid:
 		k["px"] = pins[k.u][0]
 		k["py"] = pins[k.u][1]
@@ -610,6 +612,8 @@ func _find(c: Dictionary) -> String:
 	var key := "%s/%s" % [c.get("expansionSetCode", ""), c.get("cardNumber", "")]
 	if ids.has(key):
 		return ids[key]
+	if names.has(str(c.get("name", ""))):
+		return names[str(c.name)]
 	if str(c.get("name", "")) != "" and not wanted.has(key):
 		wanted[key] = {"set": str(c.get("expansionSetCode", "")).to_lower(), "cn": str(c.get("cardNumber", "")), "n": str(c.name), "state": 0}
 		_fetch.call_deferred()
@@ -620,7 +624,7 @@ func _fetch() -> void:
 	if _busy:
 		return
 	_busy = true
-	await get_tree().create_timer(.15).timeout
+	await get_tree().create_timer(.03).timeout
 	while is_inside_tree():
 		var l: Array = wanted.keys().filter(func(k): return int(wanted[k].state) < 2).slice(0, 75)
 		if l.is_empty():
@@ -648,11 +652,22 @@ func _resee() -> void:
 	if view.size() > 0:
 		_see(view)
 
+var names := {}              # cartas de los mazos de la mesa, por nombre: así no hay que preguntar por ellas
+
+## Los mazos que se conocen desde el principio se van descargando mientras empieza la partida.
+func expect(d: Dictionary) -> void:
+	for c in d.cards:
+		for nm in str(Cards.db.get(c.id, {}).get("n", c.n)).split(" // "):
+			if not names.has(Motor.bare(nm)):
+				names[Motor.bare(nm)] = c.id
+	Cards.preload_deck(d.cards)
+
 var kinds := {}              # tipos de criatura de mi mazo, con cuántas llevo
 
 ## Mis cartas salen con la edición que tengo en el mazo.
 func know(d: Dictionary) -> void:
 	by_hand.deck = d
+	expect(d)
 	for c in d.cards:
 		var k: Dictionary = Cards.db.get(c.id, {})
 		var ty: String = str(k.get("type", ""))

@@ -35,7 +35,7 @@ func _ready() -> void:
 	else:
 		home()
 	if OS.has_environment("MESA_TEST") and ResourceLoader.exists("res://test/bot.gd"):
-		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "riv", "red", "amano", "tes", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
+		add_child(load("res://test/%s.gd" % (OS.get_environment("MESA_TEST") if OS.get_environment("MESA_TEST") in ["imp", "solo", "brew", "brews", "res", "niv", "grid", "duel", "cover", "acts", "aggr", "trio", "mats", "purse", "mix", "auto", "slow", "fx", "kin", "cmd", "expl", "rules", "home", "ola", "tim", "rit", "xt", "bet", "wat", "riv", "red", "pic", "amano", "tes", "vap", "olb", "olc", "par", "sag", "cla", "rep", "perf", "mio", "com"] else "bot_net" if OS.has_environment("MESA_SEED") else "bot")).new())
 
 func _swap(c: Control, k: String) -> void:
 	# las ventanas abiertas son de la pantalla anterior
@@ -546,6 +546,8 @@ func start_engine(mine: Dictionary, riv: Array, skill := 2, watch := "") -> bool
 	t.m = m
 	t.know(mine)
 	t.watching = watch != ""
+	for q in riv:
+		t.expect(q.deck)
 	t.mats[seat] = {"name": watch if watch != "" else Game.profile.name, "mat": Game.profile.get("mat", ""), "back": Game.profile.get("back", ""), "art": _lead(mine)}
 	for q in riv:
 		if not await m.sit(Motor.plain_name(q.name), true, await m.ready_deck(q.deck), skill) and not await m.sit(Motor.plain_name(q.name), true, await m.ready_deck(mine), skill):
@@ -673,6 +675,8 @@ func host_engine() -> void:
 	xt.m = m
 	xt.online = true
 	xt.know(mine)
+	for p in bots:
+		xt.expect(bots[p])
 	xt.mats = looks
 	UI.close(v)
 	_enter(xt, m)

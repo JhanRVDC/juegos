@@ -228,8 +228,71 @@ func art_of(sid: String) -> Texture2D:
 	return null
 
 func _pump() -> void:
-	while img_busy < 6 and img_queue.size() > 0:
+	while img_queue.size() > 0:
+		# las que solo se guardan por adelantado dejan siempre huecos libres para las que se están mirando
+		var early: bool = img_queue[0].size() > 2
+		if img_busy >= 10 or early and img_early >= 5:
+			return
+		if early:
+			img_early += 1
 		_load(img_queue.pop_front())
+
+var img_early := 0
+var _idle: Array = []        # conexiones abiertas con Scryfall, para no saludar en cada imagen
+
+## Baja una imagen por una conexión ya abierta. Vacío si falla.
+func _grab(url: String) -> PackedByteArray:
+	const HOST := "cards.scryfall.io"
+	var out := PackedByteArray()
+	var end := Time.get_ticks_msec() + 20000
+	for turn in 2:
+		var c: HTTPClient = null
+		while _idle.size() > 0 and c == null:
+			c = _idle.pop_back()
+			c.poll()
+			if c.get_status() != HTTPClient.STATUS_CONNECTED:
+				c = null
+		var old := c != null
+		if c == null:
+			c = HTTPClient.new()
+			c.read_chunk_size = 1 << 18
+			if proxy_host != "":
+				c.set_https_proxy(proxy_host, proxy_port)
+			if c.connect_to_host(HOST, 443, TLSOptions.client()) != OK:
+				return out
+			while c.get_status() in [HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING]:
+				c.poll()
+				await get_tree().process_frame
+				if Time.get_ticks_msec() > end:
+					return out
+		if c.get_status() != HTTPClient.STATUS_CONNECTED or c.request(HTTPClient.METHOD_GET, url.trim_prefix("https://" + HOST), [HEAD[0], "Accept: image/*"]) != OK:
+			if old:
+				continue
+			return out
+		while c.get_status() == HTTPClient.STATUS_REQUESTING:
+			c.poll()
+			await get_tree().process_frame
+			if Time.get_ticks_msec() > end:
+				return out
+		var fine := c.has_response() and c.get_response_code() == 200
+		while c.get_status() == HTTPClient.STATUS_BODY:
+			c.poll()
+			var b := c.read_response_body_chunk()
+			if b.size() > 0:
+				out.append_array(b)
+			else:
+				await get_tree().process_frame
+			if Time.get_ticks_msec() > end or out.size() > 8 << 20:
+				return PackedByteArray()
+		if c.get_status() == HTTPClient.STATUS_CONNECTED:
+			_idle.append(c)
+		if fine and out.size() > 0:
+			return out
+		out = PackedByteArray()
+		# una conexión vieja puede haberse cerrado: se prueba una vez con otra nueva
+		if not old:
+			return out
+	return out
 
 func _load(j: Array) -> void:
 	img_busy += 1
@@ -241,19 +304,27 @@ func _load(j: Array) -> void:
 	var im := Image.new()
 	if j.size() > 2 and not data.is_empty():
 		img_busy -= 1
+		img_early -= 1
 		_pump()
 		return
 	if data.is_empty() or im.load_jpg_from_buffer(data) != OK:
-		var h := _http()
-		if h.request(j[1], [HEAD[0], "Accept: image/*"]) == OK:
-			var r: Array = await h.request_completed
-			if r[0] == HTTPRequest.RESULT_SUCCESS and r[1] == 200 and im.load_jpg_from_buffer(r[3]) == OK:
-				var f := FileAccess.open(path, FileAccess.WRITE)
-				if f:
-					f.store_buffer(r[3])
-		h.queue_free()
+		data = await _grab(j[1]) if j[1].begins_with("https://cards.scryfall.io/") else PackedByteArray()
+		if data.is_empty():
+			var h := _http()
+			if h.request(j[1], [HEAD[0], "Accept: image/*"]) == OK:
+				var r: Array = await h.request_completed
+				if r[0] == HTTPRequest.RESULT_SUCCESS and r[1] == 200:
+					data = r[3]
+			h.queue_free()
+		# las adelantadas se guardan sin abrirlas, para no dar tirones
+		var good: bool = data.size() > 2000 and data[0] == 0xFF and data[1] == 0xD8 if j.size() > 2 else im.load_jpg_from_buffer(data) == OK
+		if good:
+			var f := FileAccess.open(path, FileAccess.WRITE)
+			if f:
+				f.store_buffer(data)
 	img_busy -= 1
 	if j.size() > 2:
+		img_early -= 1
 		_pump()
 		return
 	if im.is_empty():
@@ -616,6 +687,19 @@ func _save_only(key: String, url: String) -> void:
 	if url.begins_with("https://cards.scryfall.io/") and not tex.has(key):
 		img_queue.append([key, url, true])
 		_pump()
+
+## La versión grande, para tenerla ya en el disco cuando se pase el ratón.
+func early_big(id: String, i := 0) -> void:
+	var f := face(id, i)
+	var url := str(f.get("img", ""))
+	var key := "%s_%d_big" % [id, i]
+	if url == "" or _seen_big.has(key):
+		return
+	_seen_big[key] = true
+	if not FileAccess.file_exists("user://img/%s.jpg" % key) and not tex.has(key):
+		img_queue.append([key, url.replace("/normal/", "/large/"), true])
+		_pump()
+var _seen_big := {}
 
 func pending_images() -> int:
 	return img_queue.size() + img_busy
